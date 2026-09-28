@@ -58,48 +58,4 @@
         </div>
     </div>
 </div>
-<!-- Modal New Office Guide -->
-<div class="modal fade" id="formOfficeGuide" tabindex="-1" aria-labelledby="exampleModalLabel" aria-hidden="true">
-    <form method="post" action="." enctype="multipart/form-data" id="form" class="formOfficeGuide">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title">
-                        <b><i class="fas text-primary fa-file-invoice"></i> <i class="fas text-primary fa-truck"></i>
-                            <span></span>GENERAR ORDEN DE ENTREGA</b>
-                    </h5>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close">
-                        <span aria-hidden="true">&times;</span>
-                    </button>
-                </div>
-                <div class="modal-body">
-                    <div class="container-fluid">
-                        <input name="action" type="hidden" value="createOffice">
-                        <input name="number_sale" type="hidden" value="">
-                        {% for field in formOrder.visible_fields %}
-                        <div class="form-group">
-                            <label>{{ field.label }}</label>
-                            {{ field }}
-                        </div>
-                        {% endfor %}
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="submit" class="btn btn-outline-info btn-block"><i class="fas fa-save"></i> Generar
-                        Orden de Entrega</button>
-                </div>
-            </div>
-        </div>
-    </form>
-</div>
-<script>
-    $('#form-control-sede').on('change', function () {
-        var select = document.getElementById('form-control-sede');
-        var sede = this.options[select.selectedIndex];
-
-        localStorage.setItem('sede', sede.value);
-
-        window.location.reload();
-    });
-</script>
 {% endblock %}

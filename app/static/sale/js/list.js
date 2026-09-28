@@ -1,13 +1,19 @@
 var tableSale;
-var sede = localStorage.getItem('sede');
-var sede_id = 0;
+
+// Escapa texto antes de insertarlo como HTML: sin esto, un nombre de
+// cliente/producto o una descripción como <img src=x onerror=...> se
+// ejecutaba en el navegador de cualquiera que abriera el detalle (XSS
+// almacenado).
+function escapeHtml(value) {
+  return $('<div>').text(value == null ? '' : value).html();
+}
 
 function details_vents(d) {
   let html = '';
   html += `<span><b>Cliente:</b></span><br>`;
-  html += `<span> ${d.client.names} ${d.client.identity}${d.client.ci} ${d.client.contact}</span><hr>`;
+  html += `<span> ${escapeHtml(d.client.names)} ${escapeHtml(d.client.identity)}${escapeHtml(d.client.ci)} ${escapeHtml(d.client.contact)}</span><hr>`;
   html += `<span><b>Nº Factura:</b></span><br>`;
-  html += `<span>${d.invoice_number}</span><br>`;
+  html += `<span>${escapeHtml(d.invoice_number)}</span><br>`;
   html += `<span><b>Estado:</b></span><br>`;
   if (d.status == 0)
     html += `<span class="badge badge-success text-dark pointer-1">Pagada</span><hr>`;
@@ -17,30 +23,30 @@ function details_vents(d) {
     html += `<span class="badge badge-warning text-dark pointer-1">Anulada</span><hr>`;
   html += '<span><b>PRODUCTOS:</b></span><hr>';
   $.each(d.det, function (key, value) {
-    html += `<span> ${value.prod.brand} ${value.prod.product} (${value.prod.type_product.name})</span><br>`;
-    html += `<span>Cantidad: ${value.quantity}</span><br>`;
-    html += `<span>Precio: ${value.price}</span><br>`;
-    html += `<span>Subtotal: ${value.total}</span><hr>`;
+    html += `<span> ${escapeHtml(value.prod.brand)} ${escapeHtml(value.prod.product)} (${escapeHtml(value.prod.type_product.name)})</span><br>`;
+    html += `<span>Cantidad: ${escapeHtml(value.quantity)}</span><br>`;
+    html += `<span>Precio: ${escapeHtml(value.price)}</span><br>`;
+    html += `<span>Subtotal: ${escapeHtml(value.total)}</span><hr>`;
   });
   html += `<span><b>Subtotal:</b></span><br>`;
-  html += `<span>${d.subtotal}</span><br>`;
+  html += `<span>${escapeHtml(d.subtotal)}</span><br>`;
   html += `<span><b>Descuento:</b></span><br>`;
-  html += `<span>${d.discount}<br>`;
+  html += `<span>${escapeHtml(d.discount)}<br>`;
   html += `<span><b>Total ($):</b></span><br>`;
-  html += `<span>${d.total}$</span><hr>`;
+  html += `<span>${escapeHtml(d.total)}$</span><hr>`;
   html += `<span><b>Total (Bs):</b></span><br>`;
-  html += `<span>${d.totalBs}</span><br><hr>`;
+  html += `<span>${escapeHtml(d.totalBs)}</span><br><hr>`;
   html += `<span><b>Método de Pago Nº 1:</b></span><br>`;
-  html += `<span>${d.method_pay.name}</span><br>`;
-  html += `<span>${d.received} ${d.method_pay.type_symbol}</span><br><hr>`;
+  html += `<span>${escapeHtml(d.method_pay.name)}</span><br>`;
+  html += `<span>${escapeHtml(d.received)} ${escapeHtml(d.method_pay.type_symbol)}</span><br><hr>`;
   html += '<span><b>Método de Pago Nº 2:</b></span><br>';
-  html += `<span>${d.method_pay1.name}</span><br>`;
-  html += `<span>${d.received1} ${d.method_pay1.type_symbol}</span><br><hr>`;
+  html += `<span>${escapeHtml(d.method_pay1.name)}</span><br>`;
+  html += `<span>${escapeHtml(d.received1)} ${escapeHtml(d.method_pay1.type_symbol)}</span><br><hr>`;
   html += '<span><b>Método de Pago Nº 3:</b></span><br>';
-  html += `<span>${d.method_pay2.name}</span><br>`;
-  html += `<span>${d.received2} ${d.method_pay2.type_symbol}</span><br><hr>`;
+  html += `<span>${escapeHtml(d.method_pay2.name)}</span><br>`;
+  html += `<span>${escapeHtml(d.received2)} ${escapeHtml(d.method_pay2.type_symbol)}</span><br><hr>`;
   html += '<span><b>Notas y/o Descripción:</b></span><br>';
-  html += `<span>${d.description}</span>`;
+  html += `<span>${escapeHtml(d.description)}</span>`;
 
   document.getElementById('detailsVent').innerHTML = html;
   $('#modalDetails').show();
@@ -62,7 +68,6 @@ function getData(start, end) {
       url: window.location.pathname,
       type: 'POST',
       data: {
-        sede: sede,
         action: 'searchdata',
         start: start,
         end: end,
@@ -120,7 +125,7 @@ function getData(start, end) {
       {
         targets: [-3],
         render: function (data, type, row) {
-          let client = `<i>${data.names} (${data.ci}) ${data.contact}</i>`;
+          let client = `<i>${escapeHtml(data.names)} (${escapeHtml(data.ci)}) ${escapeHtml(data.contact)}</i>`;
           return client;
         },
       },
@@ -225,7 +230,6 @@ $(function () {
       let tr = tableSale.cell($(this).closest('td, li')).index();
       let data = tableSale.row(tr.row).data();
       let parameters = new FormData();
-      parameters.append('sede', sede);
       parameters.append('action', 'return');
       parameters.append('id', data.id);
       submit_with_ajax_msj(
@@ -235,45 +239,10 @@ $(function () {
         parameters,
         function (response) {
           alertSweetSuccess('Factura anulada con éxito');
-          setTimeout(tableSale.ajax.reload(), 5000);
+          setTimeout(function () {
+            tableSale.ajax.reload();
+          }, 1200);
         }
       );
     });
-});
-
-$(function () {
-  $('.formOfficeGuide').on('submit', function (e) {
-    e.preventDefault();
-    convertToUpperCase();
-    // Validations in the form
-    let parameters = new FormData(this);
-    parameters.append('sede', sede);
-    submit_with_ajax_msj(
-      window.location.pathname,
-      'Notificación',
-      '¿Está seguro de generar la Orden de Entrega?',
-      parameters,
-      function (response) {
-        window.open(
-          '/panel/sale/invoice/pdf/' + response.sede + '/' + response.id + '/',
-          '_blank'
-        );
-        alertSweetSuccess('Orden de Entrega generada');
-        setTimeout(window.location.reload(), 5000);
-      }
-    );
-  });
-
-  $('.formInvoicePay').on('submit', function (e) {
-    e.preventDefault();
-    convertToUpperCase();
-    let parameters = new FormData(this);
-    parameters.append('sede', sede);
-    parameters.append('action', 'addPayment');
-    submit_with_ajax(window.location.pathname, parameters, function (response) {
-      $('#modalPayments').modal('hide');
-      alertSweetSuccess('Abono registrado con exito');
-      setTimeout(tableSale.ajax.reload(), 5000);
-    });
-  });
 });

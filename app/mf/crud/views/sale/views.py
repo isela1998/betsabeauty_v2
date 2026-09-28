@@ -1,92 +1,181 @@
-from django.http import JsonResponse, HttpResponse, HttpResponseRedirect, HttpRequest
-from django.views.generic import ListView, CreateView, UpdateView, DeleteView, View
-from django.views.decorators.csrf import csrf_exempt
-from django.utils.decorators import method_decorator
-from django.urls import reverse_lazy
-from django.db import transaction
-from datetime import date, datetime, timedelta
+## Ventas: multisede. Precio/costo/stock se leen y ajustan en ProductSede
+## (nunca en Product), y cada venta/crédito/presupuesto/movimiento de caja
+## queda anclado a UNA sede (la activa de la sesión, o la elegida
+## explícitamente por un superusuario). Ver mf/crud/sede_utils.py.
 import json
+import logging
+from datetime import date
+
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import PermissionDenied
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
+from django.template.loader import get_template
+from django.urls import reverse_lazy
 from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
+from django.views.generic import CreateView, TemplateView
+from xhtml2pdf import pisa
+
+from mf.crud.forms import CashMovementForm, ClientForm, MethodPayForm, ProductForm, ProductSedeForm, SaleForm
+from mf.crud.functions import (
+    getCompanyData, get_dollar, get_events_today, get_q_events_today, getMonthName, getStaticUrl,
+)
+from mf.crud.mixins import ValidatePermissionMixin
+from mf.crud.models import (
+    Budget, CashMovement, Client, Credit, DetBudget, DetCredit, DetSale, Dolar,
+    Method_pay, ProductSede, Sale,
+)
+from mf.crud.sede_utils import (
+    allowed_sede_ids, get_active_sede_id, next_budget_number, next_invoice_number, resolve_write_sede_id,
+)
+from mf.crud.view_utils import (
+    ActionError, ConcurrencyConflict, RequirePermissionsMixin, safe_pdf_link_callback,
+    clean as _clean, to_int as _to_int, to_decimal as _to_decimal,
+    form_errors as _form_errors, get_rate as _get_rate,
+)
 from decimal import Decimal
 
-from mf.crud.mixins import IsSuperuserMixin, ValidatePermissionMixin
-from django.contrib.auth.mixins import LoginRequiredMixin
+logger = logging.getLogger(__name__)
 
-from mf.crud.models import Product, Sale, Credit, DetCredit, Budget, DetSale, DetBudget, Client, Method_pay, Dolar, CashMovement
-from mf.crud.forms import SaleForm, ClientForm, MethodPayForm, ProductForm, CashMovementForm
-from mf.crud.functions import *
-from django.db.models import Q
+NOT_FOUND_MESSAGE = 'El producto ya no existe en esta sede o usted no tiene acceso a él. Actualice la lista e intente de nuevo.'
 
-import os
-from django.conf import settings
-from django.template.loader import get_template
-from xhtml2pdf import pisa
-# from django_xhtml2pdf.utils import pdf_decorator
-from django.contrib.staticfiles import finders
 
-class SaleListView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
-    model = Sale
+def _number(value):
+    return float(value)
+
+
+def _quantity(value):
+    return int(value) if value == value.to_integral_value() else float(value)
+
+
+class SaleListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermissionsMixin, TemplateView):
     template_name = 'sale/list.html'
     permission_required = 'view_sale'
+
+    # acción -> (método, permisos requeridos). 'view_sale' ya lo exige el
+    # acceso a la vista; 'return' anula una factura, así que pide un
+    # permiso de escritura aparte (antes cualquiera que pudiera VER el
+    # listado también podía anular facturas).
+    ACTIONS = {
+        'searchdata': ('_search_data', None),
+        'return': ('_return_sale', ['change_sale']),
+    }
 
     @method_decorator(csrf_exempt)
     def dispatch(self, request, *args, **kwargs):
         return super().dispatch(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
-        data = {}
-        db = 'default'
         try:
-            sede = request.POST['sede']
-            action = request.POST['action']
-            if action == 'searchdata':
-                data = []
-                for i in Sale.objects.using(db).filter(datejoined__gte=request.POST['start'], datejoined__lte=request.POST['end']):
-                    item = i.toJSON()
-                    if(i.status == 0):
-                        css = 'badge badge-success text-dark pointer-1'
-                        status = 'Pagada'
-                    elif(i.status == 1):
-                        css = 'badge badge-warning text-dark pointer-1'
-                        status = 'Crédito'
-                    elif(i.status == 2):
-                        css = 'badge badge-danger text-dark pointer-1'
-                        status = 'Anulada'
-                    item['statusName'] = status
-                    item['css'] = css
-                    data.append(item)
-            elif action == 'return':
-                datejoined = date.today().strftime('%Y-%m-%d')
-                sale = Sale.objects.using(db).get(pk=request.POST['id'])
-                
-                if sale.status == 2:
-                    data['error'] = 'Ya esta venta fue anulada anteriormente'
-                else:
-                    with transaction.atomic(using=db):
-                        det = DetSale.objects.using(db).filter(sale_id=request.POST['id'])
-                        for i in det:
-                            pw = Product.objects.using(db).get(pk=i.prod_id)
-                            pw.quantity = float(pw.quantity) + float(i.quantity)
-                            pw.save(using=db)
-                            
-                        if sale.type_sale == 'Crédito':
-                            det_credits = DetCredit.objects.using(db).filter(sale=sale)
-                                
-                            for dc in det_credits:
-                                credit_header = dc.credit
-                                credit_header.totalDebt -= dc.quantity
-                                credit_header.save(using=db)
-                                    
-                                dc.delete(using=db)
-
-                        sale.status = 2
-                        sale.save(using=db)
-            else:
-                data['error'] = 'Ha ocurrido un error'
-        except Exception as e:
-            data['error'] = str(e)
+            action = request.POST.get('action', '')
+            if action not in self.ACTIONS:
+                raise ActionError('Acción no válida.')
+            method_name, perms = self.ACTIONS[action]
+            if perms:
+                self._require_permissions(perms)
+            data = getattr(self, method_name)(request)
+        except ConcurrencyConflict as e:
+            data = {'error': str(e), 'conflict': True}
+        except ActionError as e:
+            data = {'error': str(e)}
+        except PermissionDenied as e:
+            data = {'error': str(e) or 'Disculpe, usted no tiene permisos para ejecutar esta acción.'}
+        except IntegrityError:
+            logger.warning('IntegrityError en SaleListView', exc_info=True)
+            data = {'error': 'No se pudo guardar porque otro usuario registró o modificó el mismo dato '
+                             'al mismo tiempo. Actualice la lista e intente de nuevo.'}
+        except Exception:
+            logger.exception('Error inesperado en SaleListView')
+            data = {'error': 'Ha ocurrido un error inesperado. Intente de nuevo.'}
         return JsonResponse(data, safe=False)
 
+    # ------------------------------------------------------------------
+    # Acciones
+    # ------------------------------------------------------------------
+    def _sede_scoped_sales(self, request):
+        queryset = Sale.objects.select_related('client', 'method_pay', 'method_pay1', 'method_pay2', 'sede')
+        sede_id = get_active_sede_id(request)
+        if sede_id is not None:
+            return queryset.filter(sede_id=sede_id)
+        return queryset.filter(sede_id__in=allowed_sede_ids(request.user))
+
+    def _search_data(self, request):
+        start = request.POST.get('start')
+        end = request.POST.get('end')
+        queryset = self._sede_scoped_sales(request)
+        if start:
+            queryset = queryset.filter(datejoined__gte=start)
+        if end:
+            queryset = queryset.filter(datejoined__lte=end)
+
+        status_labels = {
+            0: ('badge badge-success text-dark pointer-1', 'Pagada'),
+            1: ('badge badge-warning text-dark pointer-1', 'Crédito'),
+            2: ('badge badge-danger text-dark pointer-1', 'Anulada'),
+        }
+        data = []
+        for sale in queryset:
+            item = sale.toJSON()
+            css, status_name = status_labels.get(sale.status, ('badge badge-secondary text-white', 'Desconocido'))
+            item['statusName'] = status_name
+            item['css'] = css
+            data.append(item)
+        return data
+
+    def _return_sale(self, request):
+        """
+        Anula una factura: repone el stock (en ProductSede, con bloqueo de
+        fila y versión) y, si era a crédito, revierte la deuda y borra sus
+        abonos asociados. Todo dentro de UNA transacción: si algo falla a
+        mitad de camino, no queda stock repuesto sin la venta anulada (o
+        viceversa).
+
+        Orden de bloqueo: Sale -> Credit -> ProductSede (por prod_id). Es el
+        MISMO orden que usa _add_sale (Sede/Credit antes que ProductSede),
+        para que una venta y una anulación concurrentes sobre el mismo
+        crédito y los mismos productos nunca se esperen en direcciones
+        opuestas (interbloqueo).
+        """
+        sale_id = _to_int(request.POST.get('id'), 'Venta')
+        allowed = allowed_sede_ids(request.user)
+        with transaction.atomic():
+            try:
+                sale = Sale.objects.select_for_update().get(pk=sale_id, sede_id__in=allowed)
+            except Sale.DoesNotExist:
+                raise ActionError('La venta no existe o usted no tiene acceso a su sede.')
+            if sale.status == 2:
+                raise ActionError('Ya esta venta fue anulada anteriormente.')
+
+            if sale.type_sale == 'Crédito':
+                det_credits = DetCredit.objects.filter(sale=sale).order_by('credit_id')
+                for dc in det_credits:
+                    credit = Credit.objects.select_for_update().get(pk=dc.credit_id)
+                    credit.totalDebt = credit.totalDebt - dc.quantity
+                    credit.save(update_fields=['totalDebt'])
+                    dc.delete()
+
+            # Orden fijo (por prod_id) para no chocar en dirección opuesta con
+            # una venta o anulación concurrente que toque los mismos productos.
+            det = DetSale.objects.filter(sale=sale).order_by('prod_id')
+            for i in det:
+                try:
+                    ps = (ProductSede.objects
+                          .select_for_update(of=('self',))
+                          .get(product_id=i.prod_id, sede_id=sale.sede_id))
+                except ProductSede.DoesNotExist:
+                    raise ActionError(NOT_FOUND_MESSAGE)
+                ps.quantity = ps.quantity + i.quantity
+                ps.version += 1
+                ps.save(update_fields=['quantity', 'version'])
+
+            sale.status = 2
+            sale.save(update_fields=['status'])
+        return {}
+
+    # ------------------------------------------------------------------
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'Listado de Ventas'
@@ -102,347 +191,296 @@ class SaleListView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
         context['q_events'] = get_q_events_today()
         return context
 
-class SaleCreateView(CreateView, LoginRequiredMixin, ValidatePermissionMixin):
+
+class SaleCreateView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermissionsMixin, CreateView):
     model = Sale
     form_class = SaleForm
     template_name = 'sale/create.html'
     permission_required = 'add_sale'
+
+    # 'addProduct' toca el catálogo/inventario compartido: requiere el
+    # permiso de Productos aparte del de Ventas.
+    ACTIONS = {
+        'search_products': ('_search_products', None),
+        'search_client': ('_search_client', None),
+        'add': ('_add_sale', None),
+        'cashMovement': ('_cash_movement', None),
+        'addBudget': ('_add_budget', None),
+        'addClient': ('_add_client', None),
+        'addProduct': ('_add_product', ['add_product']),
+    }
 
     @method_decorator(csrf_exempt)
     def dispatch(self, request, *args, **kwargs):
         return super().dispatch(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
-        data = {}
-        db = 'default'
         try:
-            sede = request.POST['sede']
-            action = request.POST['action']
-            if action == 'search_products':
-                data = []
-
-                term = request.POST.get('term', '').strip()
-                if not term:
-                    return JsonResponse(data, safe=False)
-
-                code = Product.objects.using(db).filter(code__icontains=term).exclude(quantity__lte=0).exclude(status=0)[0:10]
-                products = Product.objects.using(db).filter(product__icontains=term).exclude(quantity__lte=0).exclude(status=0)[0:10]
-                brand = Product.objects.using(db).filter(brand__icontains=term).exclude(quantity__lte=0).exclude(status=0)[0:10]
-                for i in code:
-                    exist = 0
-                    item = i.toJSON()
-                    item['text'] = '||'+ i.code +'||' + ' - ' + i.brand + ' ' + i.product + ' (' + i.type_product.name + ') - ' + '$: ' + item['price_dl'] + ' / Bs: ' + item['price_bs']
-                    item['initial'] = i.quantity
-                    for d in data:
-                        if d['id'] == i.id:
-                            exist = 1
-                    if exist == 0:
-                        data.append(item)
-                for i in brand:
-                    exist = 0
-                    item = i.toJSON()
-                    item['text'] = '||'+ i.code +'|| ' + ' - ' + i.brand + ' ' + i.product + ' (' + i.type_product.name + ') - ' + '$: ' + item['price_dl'] + ' / Bs: ' + item['price_bs']
-                    item['initial'] = i.quantity
-                    for d in data:
-                        if d['id'] == i.id:
-                            exist = 1
-                    if exist == 0:
-                        data.append(item)
-                for i in products:
-                    exist = 0
-                    item = i.toJSON()
-                    item['text'] = '||'+ i.code +'|| ' + ' - ' + i.brand + ' ' + i.product + ' (' + i.type_product.name + ') - ' + '$: ' + item['price_dl'] + ' / Bs: ' + item['price_bs']
-                    item['initial'] = i.quantity
-                    for d in data:
-                        if d['id'] == i.id:
-                            exist = 1
-                    if exist == 0:
-                        data.append(item)
-            elif action == 'search_client':
-                data = []
-                term = request.POST['term']
-                client = Client.objects.using(db).filter(names__icontains=term)[0:10]
-                ci = Client.objects.using(db).filter(ci__icontains=term)[0:10]
-                for i in client:
-                    exist = 0
-                    item = i.toJSON()
-                    item['text'] = i.names + ' ' + i.identity + '-' + i.ci
-                    for d in data:
-                        if d['id'] == i.id:
-                            exist = 1
-                    if exist == 0:
-                        data.append(item)
-                for i in ci:
-                    exist = 0
-                    item = i.toJSON()
-                    item['text'] = i.names + ' ' + i.identity + '-' + i.ci
-                    for d in data:
-                        if d['id'] == i.id:
-                            exist = 1
-                    if exist == 0:
-                        data.append(item)
-            elif action == 'add':
-                data = self.addSale(db, request.POST, request.user)
-            elif action == 'cashMovement':
-                dolar = Dolar.objects.using(db).get(pk=1)
-                dl = float(dolar.dolar)
-
-                method = Method_pay.objects.get(pk=request.POST['method_pay'])
-                type_symbol = method.type_symbol
-
-                c = CashMovement()
-                c.user_id = request.user.id
-                c.tipo = request.POST['tipo']
-                c.method_pay_id = method.id
-
-                if type_symbol == 'Bs':
-                    c.amount_bs = Decimal(request.POST['amount_bs'])
-                    c.amount_dl = Decimal(request.POST['amount_bs']) / Decimal(dl)  
-                else:
-                    c.amount_dl = Decimal(request.POST['amount_bs'])
-                    c.amount_bs = Decimal(request.POST['amount_bs']) * Decimal(dl)  
-
-                c.description = request.POST['description']
-                c.save()
-            elif action == 'addBudget':
-                datejoined = date.today().strftime('%Y-%m-%d')
-                dolar = Dolar.objects.using(db).get(pk=1)
-                dl = float(dolar.dolar)
-                
-                try:
-                    with transaction.atomic():
-                        sales = json.loads(request.POST['sales'])
-                        sale = Budget()
-                        sale.user = request.user.username
-                        sale.datejoined = datejoined
-                        sale.client_id = int(request.POST['searchClient'])
-                        sale.subtotal = float(request.POST['quantity_dolars']) + float(sales['discount'])
-                        sale.discount = float(sales['discount'])
-                        sale.total = float(request.POST['quantity_dolars'])
-                        sale.description = request.POST['description']
-                        sale.rate = float(dl)
-                        sale.budget_number = self.get_lastet_budget()
-                        sale.save(using=db)              
-
-                        for i in sales['products']:
-                            det = DetBudget()
-                            det.budget_id = sale.id
-                            det.prod_id = i['id']
-                            det.quantity = float(i['quantity'])
-                            det.price = float(i['price_dl'])
-                            det.total = float(i['quantity']) * float(i['price_dl'])
-                            det.rate = float(dl)
-                            det.save(using=db)
-                        data = {
-                            'id': sale.id,
-                        }
-                except Exception as e:
-                    data = {
-                        'error': str(e)
-                    }
-            elif action == 'addClient':
-                cli = Client()
-                cli.names = request.POST['names']
-                cli.identity = request.POST['identity']
-                cli.ci = request.POST['ci']
-                cli.address = request.POST['address']
-                cli.contact = request.POST['contact']
-                cli.save(using='default')
-                data = {
-                    'id': cli.pk,
-                    'names': cli.names,
-                    'ci': cli.identity + '-' + cli.ci
-                }
-            elif action == 'addProduct':
-                perms = ['add_product']
-                group = request.user.groups.first()
-                authorized = ValidatePermissions(perms, group)
-                if(authorized == False):
-                    data['error'] = 'Disculpe, usted no tiene permisos para ejecutar esta acción'
-                elif(authorized == True):
-                    dolar = Dolar.objects.using(db).get(pk=1)
-                    iva = float(1.16)
-
-                    # cost = float(request.POST['cost'])
-                    # gain_margin = price_dl - cost
-
-                    price_dl = float(request.POST['price_dl'])
-                    price_bs = price_dl * float(dolar.dolar)
-                    cost = float(request.POST['cost'])
-                    price = price_bs / iva
-                    
-                    quantity = float(request.POST['quantity'])
-                    
-                    with transaction.atomic():
-                        p = Product()
-                        p.category_id = request.POST['category']
-                        p.type_product_id = request.POST['type_product']
-                        p.product = request.POST['product']
-                        p.code = request.POST['code']
-                        p.brand = request.POST['brand']
-                        p.description = request.POST['description']
-                        p.quantity = quantity
-                        p.cost = cost
-                        p.price_dl = price_dl
-                        p.price = price
-                        p.price_bs = price_bs
-                        p.save()     
-            else:
-                data['error'] = 'No ha ingresado a ninguna opción'
-        except Exception as e:
-            print(e)
-            data['error'] = str(e)
+            action = request.POST.get('action', '')
+            if action not in self.ACTIONS:
+                raise ActionError('No ha ingresado a ninguna opción.')
+            method_name, perms = self.ACTIONS[action]
+            if perms:
+                self._require_permissions(perms)
+            data = getattr(self, method_name)(request)
+        except ConcurrencyConflict as e:
+            data = {'error': str(e), 'conflict': True}
+        except ActionError as e:
+            data = {'error': str(e)}
+        except PermissionDenied as e:
+            data = {'error': str(e) or 'Disculpe, usted no tiene permisos para ejecutar esta acción.'}
+        except IntegrityError:
+            logger.warning('IntegrityError en SaleCreateView', exc_info=True)
+            data = {'error': 'No se pudo guardar porque otro usuario registró o modificó el mismo dato '
+                             'al mismo tiempo. Actualice la página e intente de nuevo.'}
+        except Exception:
+            logger.exception('Error inesperado en SaleCreateView')
+            data = {'error': 'Ha ocurrido un error inesperado. Intente de nuevo.'}
         return JsonResponse(data, safe=False)
 
-    def addSale(self, db, requestPOST, requestUser):
-        data = {}
-        datejoined = date.today().strftime('%Y-%m-%d')
-        
-        dolar_obj = Dolar.objects.using(db).get(pk=1)
-        dl = Decimal(str(dolar_obj.dolar)) 
+    # ------------------------------------------------------------------
+    # Búsquedas (de solo lectura, escritorio de la venta)
+    # ------------------------------------------------------------------
+    def _search_products(self, request):
+        term = _clean(request.POST.get('term'))
+        if not term:
+            return []
+        sede_id = get_active_sede_id(request)
+        if sede_id is None:
+            raise ActionError('Seleccione una sede activa para vender.')
 
-        clientId = int(requestPOST['searchClient'])
-        sales = json.loads(requestPOST['sales'])
-
-        saveCreditDetail = False
-        
-        try:
-            with transaction.atomic(using=db):
-                sale = Sale()
-                dateHour = timezone.localtime(timezone.now())
-                
-                discount = Decimal(str(sales['discount']))
-                subtotal = Decimal(str(sales['total'])) + discount
-                total = subtotal - discount
-                
-                sale.user = requestUser.username
-                sale.datejoined = datejoined
-                sale.datehour = dateHour.strftime('%Y-%m-%d %I:%M %p')
-                sale.client_id = clientId
-                sale.subtotal = subtotal
-                sale.discount = discount
-                sale.total = total
-                sale.totalBs = total * dl
-                sale.rate = dl
-                sale.description = requestPOST.get('description', '')
-                sale.invoice_number = self.get_lastet_invoice(db)
-                
-                type_sale = requestPOST['inlineRadioOptions']
-                
-                if type_sale == 'option1':
-                    sale.type_sale = 'Al Contado'
-                    sale.method_pay_id = requestPOST['method_pay']
-                    sale.received = Decimal(str(requestPOST.get('received', '0.00')))
-                    sale.method_pay1_id = requestPOST['method_pay1']
-                    sale.received1 = Decimal(str(requestPOST.get('received1', '0.00')))
-                    sale.method_pay2_id = requestPOST['method_pay2']
-                    sale.received2 = Decimal(str(requestPOST.get('received2', '0.00')))
-                elif type_sale == 'option2':
-                    saveCreditDetail = True
-                    sale.type_sale = 'Crédito'
-                    sale.method_pay_id = 1
-                    sale.received = Decimal('0.00')
-                    sale.exchange = Decimal('0.00')
-                    sale.method_pay1_id = 1
-                    sale.received1 = Decimal('0.00')
-                    sale.exchange1 = Decimal('0.00')
-                    sale.method_pay2_id = 1
-                    sale.received2 = Decimal('0.00')
-                    sale.exchange2 = Decimal('0.00')
-                    sale.status = 1
-                    
-                sale.save(using=db)
-
-                if saveCreditDetail:
-                    try:
-                        updateCredit = Credit.objects.using(db).get(client__id=clientId)
-                        updateCredit.last_credit_date = datejoined
-                        updateCredit.datehour = sale.datehour
-                        updateCredit.totalDebt = Decimal(str(updateCredit.totalDebt)) + total
-                        updateCredit.save(using=db)
-                        credit_id = updateCredit.id
-                    except Credit.DoesNotExist:
-                        newCredit = Credit()
-                        newCredit.client_id = clientId
-                        newCredit.last_credit_date = datejoined
-                        newCredit.datehour = sale.datehour
-                        newCredit.totalDebt = total
-                        newCredit.save(using=db)
-                        credit_id = newCredit.id
-
-                    newDet = DetCredit()
-                    newDet.last_credit_date = datejoined
-                    newDet.datehour = sale.datehour
-                    newDet.credit_id = credit_id
-                    newDet.method_pay_id = 1
-                    newDet.sale_id = sale.id
-                    newDet.operation = '+'
-                    newDet.quantity = total
-                    newDet.quantitybs = total * dl
-                    newDet.description = f"Factura # {sale.invoice_number}"
-                    newDet.save(using=db)
-
-                for i in sales['products']:
-                    pw = Product.objects.using(db).select_for_update().get(pk=i['id'])
-                    cantidad_vendida = Decimal(str(i['quantity']))
-
-                    if cantidad_vendida <= 0:
-                        raise Exception(f"Se detectó una cantidad inválida ({cantidad_vendida}) para el producto '{pw.category.name} - {pw.product} ({pw.type_product.name})'. Por favor, verifique e intente de nuevo.")
-
-                    stock_actual = Decimal(str(pw.quantity))
-
-                    if stock_actual < cantidad_vendida:
-                        stock_formateado = int(stock_actual) if stock_actual % 1 == 0 else float(stock_actual)
-                        cant_formateada = int(cantidad_vendida) if cantidad_vendida % 1 == 0 else float(cantidad_vendida)        
-                        raise Exception(f"Stock insuficiente para '{pw.category.name} - {pw.product} ({pw.type_product.name})'. Disponible: {stock_formateado}, Solicitado: {cant_formateada}")
-                    
-                    pw.quantity = stock_actual - cantidad_vendida
-                    pw.save(using=db)
-
-                    det = DetSale()
-                    det.sale_id = sale.id
-                    det.prod_id = i['id']
-                    det.quantity = cantidad_vendida
-                    det.price = Decimal(str(pw.price_dl))
-                    det.total = Decimal(str(pw.price_dl)) * cantidad_vendida
-                    det.rate = dl
-                    det.save(using=db)
-                    
-            data = { 'id': sale.id }
-
-        except Exception as e:
-            data = {
-                'error': str(e)
-            }
-
-        return data
-
-    def get_methods_pay(self):
+        q = Q(product__code__icontains=term) | Q(product__product__icontains=term) | Q(product__brand__icontains=term)
+        queryset = (ProductSede.objects
+                    .filter(q, status=1, product__status=1, sede_id=sede_id, quantity__gt=0)
+                    .select_related('product__category', 'product__type_product')
+                    .order_by('id')[:15])
         data = []
-        for i in Method_pay.objects.all():
-            data.append(i.toJSON())
+        for ps in queryset:
+            p = ps.product
+            item = p.toJSON()
+            item['price_dl'] = _number(ps.price_dl)
+            item['price_bs'] = _number(ps.price_bs)
+            item['initial'] = _quantity(ps.quantity)
+            item['text'] = (f'||{p.code}|| - {p.brand} {p.product} ({p.type_product.name}) - '
+                             f'$: {ps.price_dl:.2f} / Bs: {ps.price_bs:.2f}')
+            data.append(item)
         return data
 
-    def get_lastet_invoice(self, db):
-        try:
-            lastSale = Sale.objects.using(db).last()
-            last_invoice = lastSale.invoice_number
-            new_invoice = int(last_invoice) + 1
-        except:
-            new_invoice = 1
-        n_invoice = f"{new_invoice:0>8}"
-        return n_invoice
+    def _search_client(self, request):
+        term = _clean(request.POST.get('term'))
+        if not term:
+            return []
+        q = Q(names__icontains=term) | Q(ci__icontains=term)
+        data = []
+        for c in Client.objects.filter(q)[:10]:
+            item = c.toJSON()
+            item['text'] = f'{c.names} {c.identity}-{c.ci}'
+            data.append(item)
+        return data
 
-    def get_lastet_budget(self):
+    # ------------------------------------------------------------------
+    # Escritura
+    # ------------------------------------------------------------------
+    def _add_client(self, request):
+        form = ClientForm(request.POST)
+        if not form.is_valid():
+            raise ActionError(_form_errors(form))
+        cli = form.save()
+        return {'id': cli.pk, 'names': cli.names, 'ci': f'{cli.identity}-{cli.ci}'}
+
+    def _add_product(self, request):
+        # Delega en la MISMA lógica de alta de Productos (catálogo + su
+        # ProductSede en la sede activa): así una corrección de seguridad ahí
+        # también cubre este atajo dentro de la pantalla de Ventas.
+        from mf.crud.views.product.views import ProductListView
+        return ProductListView()._add(request)
+
+    def _cash_movement(self, request):
+        p = request.POST
+        sede_id = resolve_write_sede_id(request, p.get('sede'))
+        tipo = _clean(p.get('tipo'))
+        if tipo not in ('INGRESO', 'EGRESO'):
+            raise ActionError('Tipo de movimiento inválido.')
         try:
-            budget = Budget.objects.last()
-            last_budget = budget.budget_number
-            new_budget = int(last_budget) + 1
-            n_budget = f"{new_budget:0>8}"
-        except:
-            new_budget = 1
-            n_budget = f"{new_budget:0>8}"
-        return n_budget
+            method = Method_pay.objects.get(pk=_to_int(p.get('method_pay'), 'Método de pago'))
+        except Method_pay.DoesNotExist:
+            raise ActionError('Método de pago inválido.')
+
+        amount = _to_decimal(p.get('amount_bs'), 'Monto', min_value=Decimal('0.01'))
+        rate = _get_rate()
+        if rate <= 0:
+            raise ActionError('La tasa del dólar configurada no es válida.')
+
+        movement = CashMovement(
+            sede_id=sede_id, user_id=request.user.id, tipo=tipo, method_pay=method,
+            description=_clean(p.get('description')),
+        )
+        if method.type_symbol == 'Bs':
+            movement.amount_bs = amount
+            movement.amount_dl = (amount / rate).quantize(Decimal('0.01'))
+        else:
+            movement.amount_dl = amount
+            movement.amount_bs = (amount * rate).quantize(Decimal('0.01'))
+        movement.save()
+        return {}
+
+    def _add_budget(self, request):
+        p = request.POST
+        sede_id = resolve_write_sede_id(request, p.get('sede'))
+        client_id = _to_int(p.get('searchClient'), 'Cliente')
+        if not Client.objects.filter(pk=client_id).exists():
+            raise ActionError('Cliente inválido.')
+        try:
+            sales_payload = json.loads(p.get('sales', '{}'))
+        except (TypeError, ValueError):
+            raise ActionError('Datos del presupuesto inválidos.')
+        items = sales_payload.get('products') or []
+        if not items:
+            raise ActionError('Debe agregar al menos un producto.')
+
+        total = _to_decimal(p.get('quantity_dolars'), 'Total')
+        discount = _to_decimal(sales_payload.get('discount', '0'), 'Descuento')
+        rate = _get_rate()
+
+        with transaction.atomic():
+            budget = Budget.objects.create(
+                user=request.user.username,
+                sede_id=sede_id,
+                budget_number=next_budget_number(sede_id),
+                client_id=client_id,
+                datejoined=date.today(),
+                subtotal=total + discount,
+                discount=discount,
+                total=total,
+                type_sale='Presupuesto',
+                description=_clean(p.get('description')),
+                rate=rate,
+            )
+            for item in items:
+                prod_id = _to_int(item.get('id'), 'Producto')
+                qty = _to_decimal(item.get('quantity'), 'Cantidad', min_value=Decimal('0.001'), places=3)
+                try:
+                    ps = ProductSede.objects.get(product_id=prod_id, sede_id=sede_id, status=1, product__status=1)
+                except ProductSede.DoesNotExist:
+                    raise ActionError(NOT_FOUND_MESSAGE)
+                DetBudget.objects.create(
+                    budget=budget, prod_id=prod_id, price=ps.price_dl,
+                    quantity=qty, total=ps.price_dl * qty, rate=rate,
+                )
+        return {'id': budget.id}
+
+    def _add_sale(self, request):
+        p = request.POST
+        sede_id = resolve_write_sede_id(request, p.get('sede'))
+        client_id = _to_int(p.get('searchClient'), 'Cliente')
+        if not Client.objects.filter(pk=client_id).exists():
+            raise ActionError('Cliente inválido.')
+        try:
+            sales_payload = json.loads(p.get('sales', '{}'))
+        except (TypeError, ValueError):
+            raise ActionError('Datos de la venta inválidos.')
+        items = sales_payload.get('products') or []
+        if not items:
+            raise ActionError('Debe agregar al menos un producto.')
+        # Orden fijo (por product_id) para que dos ventas con productos en
+        # común nunca se bloqueen en direcciones opuestas (deadlock).
+        items = sorted(items, key=lambda i: _to_int(i.get('id'), 'Producto'))
+
+        type_sale_raw = p.get('inlineRadioOptions')
+        if type_sale_raw not in ('option1', 'option2'):
+            raise ActionError('Seleccione el tipo de venta.')
+        is_credit = (type_sale_raw == 'option2')
+
+        total = _to_decimal(sales_payload.get('total'), 'Total')
+        discount = _to_decimal(sales_payload.get('discount', '0'), 'Descuento')
+        rate = _get_rate()
+
+        with transaction.atomic():
+            now_local = timezone.localtime(timezone.now())
+            sale = Sale(
+                user=request.user.username,
+                sede_id=sede_id,
+                client_id=client_id,
+                datejoined=date.today(),
+                datehour=now_local.strftime('%Y-%m-%d %I:%M %p'),
+                invoice_number=next_invoice_number(sede_id),
+                subtotal=total + discount,
+                discount=discount,
+                total=total,
+                totalBs=total * rate,
+                rate=rate,
+                description=_clean(p.get('description')),
+            )
+
+            if is_credit:
+                sale.type_sale = 'Crédito'
+                sale.method_pay_id = 1
+                sale.method_pay1_id = 1
+                sale.method_pay2_id = 1
+                sale.status = 1
+            else:
+                sale.type_sale = 'Al Contado'
+                sale.method_pay_id = _to_int(p.get('method_pay'), 'Método de pago')
+                sale.received = _to_decimal(p.get('received', '0'), 'Recibido')
+                sale.method_pay1_id = _to_int(p.get('method_pay1'), 'Método de pago')
+                sale.received1 = _to_decimal(p.get('received1', '0'), 'Recibido')
+                sale.method_pay2_id = _to_int(p.get('method_pay2'), 'Método de pago')
+                sale.received2 = _to_decimal(p.get('received2', '0'), 'Recibido')
+
+            sale.save()
+
+            if is_credit:
+                today = date.today()
+                # El crédito ("fiado") es independiente por sede: se busca/crea
+                # por (cliente, sede), nunca solo por cliente.
+                try:
+                    credit = Credit.objects.select_for_update().get(client_id=client_id, sede_id=sede_id)
+                    credit.last_credit_date = today
+                    credit.datehour = sale.datehour
+                    credit.totalDebt = credit.totalDebt + total
+                    credit.save(update_fields=['last_credit_date', 'datehour', 'totalDebt'])
+                except Credit.DoesNotExist:
+                    credit = Credit.objects.create(
+                        client_id=client_id, sede_id=sede_id,
+                        last_credit_date=today, datehour=sale.datehour, totalDebt=total,
+                    )
+                DetCredit.objects.create(
+                    credit=credit, sale=sale, last_credit_date=today, datehour=sale.datehour,
+                    method_pay_id=1, operation='+', quantity=total, quantitybs=total * rate,
+                    description=f'Factura # {sale.invoice_number}',
+                )
+
+            for item in items:
+                prod_id = _to_int(item.get('id'), 'Producto')
+                qty = _to_decimal(item.get('quantity'), 'Cantidad', min_value=Decimal('0.001'), places=3)
+                try:
+                    ps = (ProductSede.objects
+                          .select_for_update(of=('self',))
+                          .select_related('product__category', 'product__type_product')
+                          .get(product_id=prod_id, sede_id=sede_id, status=1, product__status=1))
+                except ProductSede.DoesNotExist:
+                    raise ActionError(NOT_FOUND_MESSAGE)
+
+                if ps.quantity < qty:
+                    raise ActionError(
+                        f"Stock insuficiente para '{ps.product.category.name} - {ps.product.product} "
+                        f"({ps.product.type_product.name})'. Disponible: {_quantity(ps.quantity)}, "
+                        f"Solicitado: {_quantity(qty)}."
+                    )
+                ps.quantity = ps.quantity - qty
+                ps.version += 1
+                ps.save(update_fields=['quantity', 'version'])
+
+                DetSale.objects.create(
+                    sale=sale, prod_id=prod_id, quantity=qty,
+                    price=ps.price_dl, total=ps.price_dl * qty, rate=rate,
+                )
+
+        return {'id': sale.id}
+
+    # ------------------------------------------------------------------
+    def get_methods_pay(self):
+        return [m.toJSON() for m in Method_pay.objects.all()]
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -450,6 +488,7 @@ class SaleCreateView(CreateView, LoginRequiredMixin, ValidatePermissionMixin):
         context['formClient'] = ClientForm()
         context['formMethod'] = MethodPayForm()
         context['formProduct'] = ProductForm()
+        context['formProductSede'] = ProductSedeForm()
         context['formCashMovement'] = CashMovementForm()
         context['methods'] = self.get_methods_pay()
         context['action'] = 'add'
@@ -462,155 +501,104 @@ class SaleCreateView(CreateView, LoginRequiredMixin, ValidatePermissionMixin):
         context['q_events'] = get_q_events_today()
         return context
 
-class SaleInvoicePdfView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
-    permission_required = 'add_sale'
+
+class SaleInvoicePdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
+    permission_required = 'view_sale'
 
     def link_callback(self, uri, rel):
-            """
-            Convert HTML URIs to absolute system paths so xhtml2pdf can access those
-            resources
-            """
-            result = finders.find(uri)
-            if result:
-                    if not isinstance(result, (list, tuple)):
-                            result = [result]
-                    result = list(os.path.realpath(path) for path in result)
-                    path=result[0]
-            else:
-                    sUrl = settings.STATIC_URL        # Typically /static/
-                    sRoot = settings.STATIC_ROOT      # Typically /home/userX/project_static/
-                    mUrl = settings.MEDIA_URL         # Typically /media/
-                    mRoot = settings.MEDIA_ROOT       # Typically /home/userX/project_static/media/
+        return safe_pdf_link_callback(uri)
 
-                    if uri.startswith(mUrl):
-                            path = os.path.join(mRoot, uri.replace(mUrl, ""))
-                    elif uri.startswith(sUrl):
-                            path = os.path.join(sRoot, uri.replace(sUrl, ""))
-                    else:
-                            return uri
-
-            # make sure that file exists
-            if not os.path.isfile(path):
-                    raise Exception(
-                            'media URI must start with %s or %s' % (sUrl, mUrl)
-                    )
-            return path
-
-    # @pdf_decorator(pdfname='new_filename.pdf')
     def get(self, request, *args, **kwargs):
         try:
-            db = 'default'
+            sale = Sale.objects.select_related('client', 'sede').get(
+                pk=self.kwargs['s'], sede_id__in=allowed_sede_ids(request.user),
+            )
             template = get_template('sale/invoice.html')
-            direction = []
-            
-            sale = Sale.objects.using(db).get(pk=self.kwargs['s'])
-
             server_url = request.build_absolute_uri('/')
-            print('URL ESSS' + server_url)
-
-            dataCompany = getCompanyData()
             context = {
                 'sale': sale,
-                'comp': dataCompany,
+                'comp': getCompanyData(),
                 'url': getStaticUrl(),
                 'icon': server_url + 'media/img/logo/logo.png',
             }
             html = template.render(context)
             response = HttpResponse(content_type='application/pdf')
-            # response['Content-Disposition'] = 'attachment; filename="/Users/Isela/Desktop/'+n_order+'.pdf"'
-             
-            pisa_status = pisa.CreatePDF(
-                html, dest=response,
-                link_callback=self.link_callback    
-            )
+            status = pisa.CreatePDF(html, dest=response, link_callback=self.link_callback)
+            if status.err:
+                raise RuntimeError('xhtml2pdf reportó errores al generar el PDF.')
             return response
-        except:
-            pass
+        except Sale.DoesNotExist:
+            logger.warning('Intento de imprimir una venta inexistente o de otra sede (id=%s)', self.kwargs.get('s'))
+        except Exception:
+            logger.exception('Error generando el PDF de factura')
         return HttpResponseRedirect(reverse_lazy('crud:sale_list'))
 
-class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
-    permission_required = 'add_sale'
+
+class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
+    permission_required = 'view_sale'
 
     def link_callback(self, uri, rel):
-            """
-            Convert HTML URIs to absolute system paths so xhtml2pdf can access those
-            resources
-            """
-            result = finders.find(uri)
-            if result:
-                    if not isinstance(result, (list, tuple)):
-                            result = [result]
-                    result = list(os.path.realpath(path) for path in result)
-                    path=result[0]
-            else:
-                    sUrl = settings.STATIC_URL        # Typically /static/
-                    sRoot = settings.STATIC_ROOT      # Typically /home/userX/project_static/
-                    mUrl = settings.MEDIA_URL         # Typically /media/
-                    mRoot = settings.MEDIA_ROOT       # Typically /home/userX/project_static/media/
+        return safe_pdf_link_callback(uri)
 
-                    if uri.startswith(mUrl):
-                            path = os.path.join(mRoot, uri.replace(mUrl, ""))
-                    elif uri.startswith(sUrl):
-                            path = os.path.join(sRoot, uri.replace(sUrl, ""))
-                    else:
-                            return uri
+    def _scope(self, request):
+        """(filtro para Sale/CashMovement, filtro para DetCredit, filtro para DetSale)."""
+        sede_id = get_active_sede_id(request)
+        if sede_id is not None:
+            return Q(sede_id=sede_id), Q(credit__sede_id=sede_id), Q(sale__sede_id=sede_id)
+        allowed = allowed_sede_ids(request.user)
+        return Q(sede_id__in=allowed), Q(credit__sede_id__in=allowed), Q(sale__sede_id__in=allowed)
 
-            # make sure that file exists
-            if not os.path.isfile(path):
-                    raise Exception(
-                            'media URI must start with %s or %s' % (sUrl, mUrl)
-                    )
-            return path
-
-    def getByPayMethod(self, start, end, exchange_rate=1.0):
+    def getByPayMethod(self, start, end, sale_scope, credit_scope, exchange_rate=1.0):
         data = []
-        grand_total_usd = 0.0 
-        
+        grand_total_usd = 0.0
+
         try:
-            # Traemos las consultas nativas (filtramos una sola vez para velocidad)
-            sales = Sale.objects.filter(datejoined__gte=start, datejoined__lte=end).exclude(status=2)
-            credits = DetCredit.objects.filter(last_credit_date__gte=start, last_credit_date__lte=end).exclude(operation='+').exclude(status=0).exclude(status=2)
-            
+            sales = Sale.objects.filter(sale_scope, datejoined__gte=start, datejoined__lte=end).exclude(status=2)
+            credits = (DetCredit.objects
+                       .filter(credit_scope, last_credit_date__gte=start, last_credit_date__lte=end)
+                       .exclude(operation='+').exclude(status=0).exclude(status=2))
+
             for m in Method_pay.objects.all().exclude(pk=1):
                 idMethodPay = m.id
                 name = m.name
-                type_total = m.type_symbol  # '$' or 'Bs'
-                
+                type_total = m.type_symbol
+
                 sales_amount = 0.0
                 payments_amount = 0.0
                 cash_in = 0.0
                 cash_out = 0.0
                 quantity = 0
-                
+
                 for s in sales:
                     if s.method_pay_id == idMethodPay and float(s.received) > 0:
                         sales_amount += float(s.received)
-                        quantity += 1  # Suma operación
-                        
+                        quantity += 1
+
                     if s.method_pay1_id == idMethodPay and float(s.received1) > 0:
                         sales_amount += float(s.received1)
-                        quantity += 1  # Suma operación
-                        
+                        quantity += 1
+
                     if s.method_pay2_id == idMethodPay and float(s.received2) > 0:
                         sales_amount += float(s.received2)
-                        quantity += 1  # Suma operación
+                        quantity += 1
 
                 for c in credits:
                     if c.method_pay_id == idMethodPay:
-                        quantity += 1 
+                        quantity += 1
                         if type_total == '$':
                             payments_amount += float(c.quantity)
                         elif type_total == 'Bs':
                             payments_amount += float(c.quantitybs)
 
                 movements = CashMovement.objects.filter(
-                    date_time__date__gte=start, 
+                    sale_scope,
+                    date_time__date__gte=start,
                     date_time__date__lte=end,
-                    method_pay_id=idMethodPay, 
-                    status=1
+                    method_pay_id=idMethodPay,
+                    status=1,
                 )
                 for mov in movements:
-                    quantity += 1  # Suma operación movimiento manual
+                    quantity += 1
                     if mov.tipo == 'INGRESO':
                         if type_total == '$': cash_in += float(mov.amount_dl)
                         elif type_total == 'Bs': cash_in += float(mov.amount_bs)
@@ -620,172 +608,159 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
 
                 net_final = (sales_amount + payments_amount + cash_in) - cash_out
                 net_final = round(net_final, 2)
-                
+
                 if type_total == '$':
                     grand_total_usd += net_final
                 elif type_total == 'Bs':
                     if float(exchange_rate) > 0:
                         grand_total_usd += round(net_final / float(exchange_rate), 2)
 
-                result = {
+                data.append({
                     'id': idMethodPay,
                     'method': name,
                     'currency': type_total,
-                    'quantity': quantity,  # <--- Agregado al diccionario para tu HTML
+                    'quantity': quantity,
                     'sales_amount': round(sales_amount, 2),
                     'payments_amount': round(payments_amount, 2),
                     'cash_in': round(cash_in, 2),
                     'cash_out': round(cash_out, 2),
-                    'net_final': round(net_final, 2),
-                }
-                data.append(result)
-                
-        except Exception as e:
-            print(f"Error generando payment methods report: {e}")
-            pass
+                    'net_final': net_final,
+                })
+
+        except Exception:
+            logger.exception('Error generando payment methods report')
 
         return data, round(grand_total_usd, 2)
 
-    def getByTypeSales(self, start, end, exchange_rate):
+    def getByTypeSales(self, start, end, exchange_rate, sale_scope, credit_scope):
         data = {}
         cash = credit = payments = 0
         acumulado_usd = acumulado_bs = totalCredit = totalPayments = 0.0
 
         try:
-            allPayments = DetCredit.objects.filter(last_credit_date__gte=start, last_credit_date__lte=end).exclude(operation='+').exclude(status=0).exclude(status=2)
-            allSales = Sale.objects.filter(datejoined__gte=start, datejoined__lte=end).exclude(status=2)
-            
+            allPayments = (DetCredit.objects
+                           .filter(credit_scope, last_credit_date__gte=start, last_credit_date__lte=end)
+                           .exclude(operation='+').exclude(status=0).exclude(status=2))
+            allSales = Sale.objects.filter(sale_scope, datejoined__gte=start, datejoined__lte=end).exclude(status=2)
+
             for a in allSales:
                 if a.type_sale == 'Al Contado':
                     cash += 1
                     if a.method_pay and a.received > 0:
                         if str(a.method_pay.type_symbol).strip() == 'Bs': acumulado_bs += float(a.received)
                         else: acumulado_usd += float(a.received)
-                    
+
                     if a.method_pay1 and a.received1 > 0:
                         if str(a.method_pay1.type_symbol).strip() == 'Bs': acumulado_bs += float(a.received1)
                         else: acumulado_usd += float(a.received1)
-                            
+
                     if a.method_pay2 and a.received2 > 0:
                         if str(a.method_pay2.type_symbol).strip() == 'Bs': acumulado_bs += float(a.received2)
                         else: acumulado_usd += float(a.received2)
-                    
+
                 elif a.type_sale == 'Crédito':
                     credit += 1
                     totalCredit += float(a.total)
-                    
+
             for a in allPayments:
                 payments += 1
                 totalPayments += float(a.quantity)
-                
-            totalCash = acumulado_usd + round(acumulado_bs / float(exchange_rate), 2)
-                
+
+            totalCash = acumulado_usd + round(acumulado_bs / float(exchange_rate), 2) if exchange_rate else acumulado_usd
+
             data = {
                 'cash': cash, 'credit': credit, 'payments': payments,
                 'totalCash': round(totalCash, 2),
                 'totalCredit': round(totalCredit, 2),
                 'totalPayments': round(totalPayments, 2),
             }
-        except Exception as e:
-            print(f"Error: {e}")
-            
+        except Exception:
+            logger.exception('Error generando type sales report')
+
         return data
 
-    def getDiscountSales(self, start, end):
+    def getDiscountSales(self, start, end, sale_scope):
         data = []
         try:
-            sales = Sale.objects.filter(datejoined__gte=start, datejoined__lte=end, discount__gt=0).exclude(status=2)
+            sales = Sale.objects.filter(sale_scope, datejoined__gte=start, datejoined__lte=end, discount__gt=0).exclude(status=2)
             for s in sales:
-                info = {
+                data.append({
                     'date': s.datejoined.strftime('%d/%m/%Y'),
                     'client': s.client.names + ' ' + s.client.ci,
                     'invoice': '#' + s.invoice_number,
-                    'discount': float(s.discount)
-                }
-                data.append(info)
-        except:
-            pass
+                    'discount': float(s.discount),
+                })
+        except Exception:
+            logger.exception('Error generando discount sales report')
         return data
 
-    def getPayments(self, start, end):
+    def getPayments(self, start, end, credit_scope):
         data = []
         try:
-            allPayment = DetCredit.objects.filter(last_credit_date__gte=start, last_credit_date__lte=end, operation='-').exclude(status=0).exclude(status=2)
+            allPayment = (DetCredit.objects
+                          .filter(credit_scope, last_credit_date__gte=start, last_credit_date__lte=end, operation='-')
+                          .exclude(status=0).exclude(status=2)
+                          .select_related('method_pay', 'credit__client'))
             for p in allPayment:
                 quantity = 0
                 quantityBs = 0
-                item = p.toJSON()
                 typeSimbol = p.method_pay.type_symbol
-                credit = Credit.objects.get(pk=p.credit.id)
-                client = credit.client.names + ' ' + ' ' + credit.client.identity + '' + credit.client.ci
+                client = p.credit.client.names + ' ' + p.credit.client.identity + '' + p.credit.client.ci
                 if typeSimbol == '$':
-                    quantity += float(item['quantity'])
+                    quantity += float(p.quantity)
                 elif typeSimbol == 'Bs':
-                    quantityBs += float(item['quantitybs'])
-                detail = {
-                    'date': item['last_credit_date'].strftime('%d/%m/%Y'),
+                    quantityBs += float(p.quantitybs)
+                data.append({
+                    'date': p.last_credit_date.strftime('%d/%m/%Y'),
                     'client': client,
                     'method': p.method_pay.name,
                     'quantity': quantity,
-                    'quantityBs': quantityBs
-                }
-                data.append(detail)
-        except:
-            pass
+                    'quantityBs': quantityBs,
+                })
+        except Exception:
+            logger.exception('Error generando payments report')
         return data
-    
-    def getCashMovements(self, start, end, exchange_rate):
+
+    def getCashMovements(self, start, end, exchange_rate, sale_scope):
         data = []
         try:
-            todos = CashMovement.objects.all().values('tipo', 'amount_bs', 'status', 'date_time__date')
-            print("LO QUE REALMENTE HAY EN CAJA:", list(todos))
+            allMovements = (CashMovement.objects
+                             .filter(sale_scope, date_time__date__gte=start, date_time__date__lte=end, status=1)
+                             .select_related('method_pay', 'user')
+                             .order_by('-date_time'))
 
-            allMovements = CashMovement.objects.filter(
-                date_time__date__gte=start, 
-                date_time__date__lte=end, 
-                status=1
-            ).order_by('-date_time')
-            
             total_ingresos = 0
             total_egresos = 0
             total_ingresos_dl = 0
             total_egresos_dl = 0
-            
+
             for m in allMovements:
-                item = m.toJSON()
-                
-                amount = 0
-                amount_bs = float(item['amount_bs'])
-                amount_dl = float(item['amount_dl'])
+                amount_bs = float(m.amount_bs)
+                amount_dl = float(m.amount_dl)
 
-                method = Method_pay.objects.get(pk=m.method_pay.id)
-
-                if(method.type_symbol == 'Bs'):
+                if m.method_pay.type_symbol == 'Bs':
                     amount = amount_bs
-                    if(m.tipo == 'INGRESO'):
+                    if m.tipo == 'INGRESO':
                         total_ingresos += amount
                     else:
                         total_egresos += amount
                 else:
                     amount = amount_dl
-                    if(m.tipo == 'INGRESO'):
+                    if m.tipo == 'INGRESO':
                         total_ingresos_dl += amount
                     else:
                         total_egresos_dl += amount
-                
+
                 hora_local = timezone.localtime(m.date_time)
-                date_formatted = hora_local.strftime('%d/%m/%Y %I:%M %p')
-                
-                detail = {
-                    'date': date_formatted,
+                data.append({
+                    'date': hora_local.strftime('%d/%m/%Y %I:%M %p'),
                     'user': m.user.username,
                     'tipo': m.tipo,
                     'method': m.method_pay.name,
                     'description': m.description.capitalize(),
                     'amount': amount,
-                    'symbol': method.type_symbol
-                }
-                data.append(detail)
+                    'symbol': m.method_pay.type_symbol,
+                })
 
             if float(exchange_rate) > 0:
                 ingresos_convertidos_bs = total_ingresos / float(exchange_rate)
@@ -793,142 +768,115 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
             else:
                 ingresos_convertidos_bs = 0.0
                 egresos_convertidos_bs = 0.0
-                
+
             gran_total_ingresos_usd = total_ingresos_dl + ingresos_convertidos_bs
             gran_total_egresos_usd = total_egresos_dl + egresos_convertidos_bs
-                
             total_neto_global_usd = gran_total_ingresos_usd - gran_total_egresos_usd
-                
+
             return {
                 'movements': data,
-                'total_mov_caja': round(total_neto_global_usd, 2)
+                'total_mov_caja': round(total_neto_global_usd, 2),
             }
-            
-        except Exception as e:
-            print(f"Error en getCashMovementsReport: {e}")
+
+        except Exception:
+            logger.exception('Error generando cash movements report')
             return {'movements': [], 'totals': {}}
-    
-    def getByProducts(self, start, end):
+
+    def getByProducts(self, start, end, detsale_scope):
+        """
+        Agrupa por código de producto. El costo no se guarda histórico en el
+        detalle de venta (solo el precio de venta), así que la ganancia se
+        aproxima con el costo ACTUAL de ProductSede en la sede de cada venta
+        (misma aproximación que ya existía antes de separar Producto/Sede).
+        """
         data = []
         try:
-            allSales = DetSale.objects.filter(sale__datejoined__gte=start, sale__datejoined__lte=end).exclude(sale__status=2)
-            
-            codes = []
-            for i in allSales:
-                item = i.toJSON()
-                code = {
-                    'code': item['prod']['code']
-                }
-                if not code in codes:
-                    codes.append(code)
+            det_list = list(DetSale.objects
+                             .filter(detsale_scope, sale__datejoined__gte=start, sale__datejoined__lte=end)
+                             .exclude(sale__status=2)
+                             .select_related('prod__category', 'prod__type_product', 'sale__sede'))
 
-            totalGeneral = 0
-            quantityGeneral = 0
-            for i in codes:
-                quantity = 0
-                prod = 'details'
-                price = 0
-                total = 0
-                for sale in allSales:
-                    s = sale.toJSON()
-                    if s['prod']['code'] == i['code']:
-                        quantity += float(s['quantity'])
-                        prod = s['prod']['product'] + ' ' + s['prod']['type_product']['name']
-                        price = float(s['prod']['price_dl'])
-                        cost = float(s['prod']['cost'])
-                        gain = float(s['prod']['price_dl']) - float(s['prod']['cost'])
-                        totalQuantity = float(price) * float(s['quantity'])
-                        total += totalQuantity
-                    else:
-                        pass
-                product = {
-                    'code': i['code'],
-                    'quantity': quantity,
-                    'prod': prod,
-                    'cost': cost,
-                    'price': price,
-                    'total_dl': price * quantity,
-                    'gain': (price - cost) * quantity,
-                    'total': total,
-                }
-                data.append(product)
-        except:
-            pass
+            product_ids = {d.prod_id for d in det_list}
+            sede_ids = {d.sale.sede_id for d in det_list}
+            cost_by_key = {
+                (ps.product_id, ps.sede_id): ps.cost
+                for ps in ProductSede.objects.filter(product_id__in=product_ids, sede_id__in=sede_ids)
+            }
+
+            by_code = {}
+            for det in det_list:
+                p = det.prod
+                entry = by_code.setdefault(p.code, {
+                    'code': p.code,
+                    'quantity': 0.0,
+                    'prod': f'{p.product} {p.type_product.name}',
+                    'price': float(det.price),
+                    'cost': float(cost_by_key.get((det.prod_id, det.sale.sede_id), 0)),
+                    'total': 0.0,
+                    'gain': 0.0,
+                })
+                qty = float(det.quantity)
+                cost = float(cost_by_key.get((det.prod_id, det.sale.sede_id), 0))
+                entry['quantity'] += qty
+                entry['total'] += float(det.total)
+                entry['gain'] += (float(det.price) - cost) * qty
+
+            for entry in by_code.values():
+                entry['total_dl'] = entry['price'] * entry['quantity']
+                data.append(entry)
+        except Exception:
+            logger.exception('Error generando by products report')
         return data
-    
-    # @pdf_decorator(pdfname='new_filename.pdf')
+
     def get(self, request, *args, **kwargs):
         try:
             payMethod = []
-            typeSales = []
+            typeSales = {}
             byProducts = []
             discountSales = []
             payments = []
+            movements = {'movements': [], 'total_mov_caja': 0}
+            grand_total = 0
 
             dolar = Dolar.objects.get(pk=1)
             dl = float(dolar.dolar)
 
-            if self.kwargs['type'] == 1: 
+            start = self.kwargs['start']
+            end = self.kwargs['end']
+            sale_scope, credit_scope, detsale_scope = self._scope(request)
+
+            if self.kwargs['type'] == 1:
                 template = get_template('sale/reportSales.html')
-                payMethod, grand_total = self.getByPayMethod(self.kwargs['start'], self.kwargs['end'], exchange_rate=dl)
-                typeSales = self.getByTypeSales(self.kwargs['start'], self.kwargs['end'], exchange_rate=dl)
-                discountSales = self.getDiscountSales(self.kwargs['start'], self.kwargs['end'])
-                payments = self.getPayments(self.kwargs['start'], self.kwargs['end'])
-                movements = self.getCashMovements(self.kwargs['start'], self.kwargs['end'], exchange_rate=dl)
+                payMethod, grand_total = self.getByPayMethod(start, end, sale_scope, credit_scope, exchange_rate=dl)
+                typeSales = self.getByTypeSales(start, end, dl, sale_scope, credit_scope)
+                discountSales = self.getDiscountSales(start, end, sale_scope)
+                payments = self.getPayments(start, end, credit_scope)
+                movements = self.getCashMovements(start, end, dl, sale_scope)
             elif self.kwargs['type'] == 2:
                 template = get_template('sale/reportProducts.html')
-                byProducts = self.getByProducts(self.kwargs['start'], self.kwargs['end'])
-
-            print(movements)
+                byProducts = self.getByProducts(start, end, detsale_scope)
 
             totals = 0
             totalsBs = 0
-            try:
-                for i in payMethod:
-                    totals = float(totals) + float(i['total'])
-                    totalsBs = float(totalsBs) + float(i['total_bs'])
-            except:
-                pass
+            for i in payMethod:
+                totals += i.get('net_final', 0) if i.get('currency') == '$' else 0
+                totalsBs += i.get('net_final', 0) if i.get('currency') == 'Bs' else 0
 
-            totalDiscounts = 0
-            try:
-                for i in discountSales:
-                    totalDiscounts += float(i['discount'])
-            except:
-                pass
+            totalDiscounts = sum(i['discount'] for i in discountSales)
+            totalPayments = sum(i['quantity'] for i in payments)
+            totalPaymentsBs = sum(i['quantityBs'] for i in payments)
 
-            totalPayments = 0
-            totalPaymentsBs = 0
-            try:
-                for i in payments:
-                    totalPayments += float(i['quantity'])
-                    totalPaymentsBs += float(i['quantityBs'])
-            except:
-                pass
+            totalsByProducts = sum(i['total'] for i in byProducts)
+            totalProducts = sum(i['gain'] for i in byProducts)
+            totalPSales = sum(i['total_dl'] for i in byProducts)
 
-            totalsByProducts = 0
-            totalProducts = 0
-            totalPSales = 0
-            try:
-                for i in byProducts:
-                    totalsByProducts += float(i['total'])
-                    totalProducts += float(i['gain'])
-                    totalPSales += float(i['total_dl'])
-            except:
-                pass
-
-            totalIncome = 0
-            totalTypeSales = 0
-            try:
-                totalIncome = float(typeSales['totalCash']) + float(typeSales['totalPayments'])
-                totalTypeSales = float(typeSales['totalCash']) + float(typeSales['totalCredit']) + float(typeSales['totalPayments'])
-            except:
-                pass
+            totalIncome = float(typeSales.get('totalCash', 0)) + float(typeSales.get('totalPayments', 0))
+            totalTypeSales = (float(typeSales.get('totalCash', 0)) + float(typeSales.get('totalCredit', 0))
+                               + float(typeSales.get('totalPayments', 0)))
 
             server_url = request.build_absolute_uri('/')
-            dataCompany = getCompanyData()
             context = {
-                'day': self.kwargs['start'] + ' - ' + self.kwargs['end'],
+                'day': f'{start} - {end}',
                 'detTypeSales': typeSales,
                 'payMethod': payMethod,
                 'grand_total_usd': grand_total,
@@ -946,19 +894,16 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
                 'totalsByProducts': totalsByProducts,
                 'totalProducts': totalProducts,
                 'totalPSales': totalPSales,
-                'comp': dataCompany,
+                'comp': getCompanyData(),
                 'url': getStaticUrl(),
-                'icon': server_url + '/media/img/logo/logo.png',
+                'icon': server_url + 'media/img/logo/logo.png',
             }
             html = template.render(context)
             response = HttpResponse(content_type='application/pdf')
-            
-            pisa_status = pisa.CreatePDF(
-                html, dest=response,
-                link_callback=self.link_callback    
-            )
+            status = pisa.CreatePDF(html, dest=response, link_callback=self.link_callback)
+            if status.err:
+                raise RuntimeError('xhtml2pdf reportó errores al generar el PDF.')
             return response
-        except:
-            pass
+        except Exception:
+            logger.exception('Error generando el PDF de reportes de venta')
         return HttpResponseRedirect(reverse_lazy('crud:sale_list'))
-

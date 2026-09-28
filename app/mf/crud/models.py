@@ -101,6 +101,12 @@ class Sede(models.Model):
     phone = models.CharField(max_length=50, blank=True, null=True, verbose_name='Teléfono')
     is_main = models.BooleanField(default=False, verbose_name='Sede Principal')
     status = models.IntegerField(default=1, verbose_name='Estatus')
+    # Contadores de numeración de documentos, independientes por sede (cada
+    # sede lleva su propia administración/contabilidad). Se incrementan de
+    # forma atómica con select_for_update; ver sede_utils.next_invoice_number
+    # y sede_utils.next_budget_number.
+    next_invoice_number = models.PositiveIntegerField(default=1, editable=False, verbose_name='Próx. Nº de factura')
+    next_budget_number = models.PositiveIntegerField(default=1, editable=False, verbose_name='Próx. Nº de presupuesto')
 
     def __str__(self):
         return self.name
@@ -371,6 +377,9 @@ class Credit(models.Model):
         verbose_name = 'Venta a Crédito'
         verbose_name_plural = 'Ventas a Crédito'
         ordering = ['id']
+        # El crédito ("fiado") de un cliente es independiente por sede: cada
+        # sede administra sus cuentas por separado, aunque sea la misma empresa.
+        unique_together = ('client', 'sede')
 
 class DetCredit(models.Model):
     credit = models.ForeignKey(Credit, on_delete=models.CASCADE)

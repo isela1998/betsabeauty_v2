@@ -1,188 +1,217 @@
-from django.http import JsonResponse, HttpResponse, HttpResponseRedirect, HttpRequest
-from django.views.generic import ListView, CreateView, UpdateView, DeleteView, View
-from django.views.decorators.csrf import csrf_exempt
-from django.utils.decorators import method_decorator
-from django.urls import reverse_lazy
-from django.db import transaction
-from datetime import date, datetime, timedelta
-import json
-from django.utils import timezone
+## Créditos ("fiado"): multisede. Cada Credit ya está anclado a UNA sede
+## (unique_together con el cliente, ver models.py); aquí solo falta que las
+## lecturas/escrituras respeten esa sede. Ver mf/crud/sede_utils.py.
+import logging
+from datetime import date, datetime
+from decimal import Decimal
 
-
-from mf.crud.mixins import IsSuperuserMixin, ValidatePermissionMixin
 from django.contrib.auth.mixins import LoginRequiredMixin
-
-from mf.crud.models import Credit, DetCredit, Method_pay
-from mf.crud.forms import DetCreditForm
-from mf.crud.functions import *
-from django.db.models import Q
-
-import os
-from django.conf import settings
+from django.core.exceptions import PermissionDenied
+from django.db import IntegrityError, transaction
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.template.loader import get_template
+from django.urls import reverse_lazy
+from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
+from django.views.generic import TemplateView
 from xhtml2pdf import pisa
-# from django_xhtml2pdf.utils import pdf_decorator
-from django.contrib.staticfiles import finders
 
-class CreditListView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
-    model = Credit
+from mf.crud.functions import getCompanyData, get_events_today, get_q_events_today, getMonthName, getStaticUrl
+from mf.crud.mixins import ValidatePermissionMixin
+from mf.crud.models import Credit, DetCredit, Method_pay
+from mf.crud.sede_utils import allowed_sede_ids, get_active_sede_id
+from mf.crud.view_utils import (
+    ActionError, RequirePermissionsMixin, safe_pdf_link_callback,
+    clean as _clean, to_int as _to_int, to_decimal as _to_decimal, get_rate as _get_rate,
+)
+
+logger = logging.getLogger(__name__)
+
+NOT_FOUND_MESSAGE = 'El crédito no existe o usted no tiene acceso a su sede.'
+
+
+class CreditListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermissionsMixin, TemplateView):
     template_name = 'credit/list.html'
     permission_required = 'view_credit'
+
+    ACTIONS = {
+        'searchdata': ('_search_data', None),
+        'searchdata2': ('_search_detail', None),
+        'payment': ('_payment', ['change_credit']),
+        'delete': ('_delete', ['delete_credit']),
+        'deleteItem': ('_delete_item', ['change_credit']),
+    }
 
     @method_decorator(csrf_exempt)
     def dispatch(self, request, *args, **kwargs):
         return super().dispatch(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
-        data = {}
-        db = 'default'
         try:
-            sede = 'default'
-            action = request.POST['action']
-            if action == 'searchdata':
-                data = []
-                dl = get_dollar()
-                dl_value = dl.get('dolar1')
-                all = int(request.POST['all'])
-                include = int(request.POST['include'])
-                
-                if all == 0:
-                    if include == 0:
-                        for i in Credit.objects.filter(last_credit_date__gte=request.POST['start'], last_credit_date__lte=request.POST['end']).exclude(totalDebt__lte=0):
-                            item = i.toJSON()
-                            item['dl'] = float(dl_value)
-                            item['totalDebtBs'] = round(float(item['totalDebt']) * float(dl_value), 2)
-                            data.append(item)
-                    if include == 1:
-                        for i in Credit.objects.filter(last_credit_date__gte=request.POST['start'], last_credit_date__lte=request.POST['end']):
-                            item = i.toJSON()
-                            item['dl'] = float(dl_value)
-                            item['totalDebtBs'] = round(float(item['totalDebt']) * float(dl_value), 2)
-                            data.append(item)
-                if all == 1:
-                    if include == 0:
-                        for i in Credit.objects.filter(totalDebt__gt=0):
-                            item = i.toJSON()
-                            item['dl'] = float(dl_value)
-                            item['totalDebtBs'] = round(float(item['totalDebt']) * float(dl_value), 2)
-                            data.append(item)
-                    if include == 1:
-                         for i in Credit.objects.all():
-                            item = i.toJSON()
-                            item['dl'] = float(dl_value)
-                            item['totalDebtBs'] = round(float(item['totalDebt']) * float(dl_value), 2)
-                            data.append(item)
-            elif action == 'searchdata2':
-                data = []
-                for i in DetCredit.objects.filter(credit__id=request.POST['id']).exclude(status=0):
-                    item = i.toJSON()
-                    data.append(item)
-            elif action == 'payment':
-                dateHour = timezone.localtime(timezone.now())
-                date_joined_str = request.POST['datejoined']
-                if date_joined_str:
-                    date_obj = datetime.strptime(date_joined_str, '%Y-%m-%d')
-                    datejoined = date_obj.strftime('%Y-%m-%d')
-
-                    current_time = timezone.localtime(timezone.now()).time()
-                    dateHour = datetime.combine(date_obj, current_time)
-                else:
-                    now = timezone.localtime(timezone.now())
-                    datejoined = date.today().strftime('%Y-%m-%d')
-                    dateHour = now
-
-                credit = Credit.objects.get(pk=request.POST['idCredit'])
-                dl = get_dollar()
-                dl_value = dl.get('dolar1')
-
-                with transaction.atomic():
-                    method = Method_pay.objects.get(pk=request.POST['method_pay'])
-                    totalPayment = request.POST['totalPayment']
-                    amount = 0
-                    amountBs = 0
-                    if method.type_symbol == '$':
-                        amount = float(totalPayment)
-                        amountBs = round((float(totalPayment) * float(dl_value)), 2)
-                        totalDebt = float(credit.totalDebt) - float(totalPayment)
-                    elif method.type_symbol == 'Bs':
-                        amountBs = float(totalPayment)
-                        amount = round((float(totalPayment) / float(dl_value)), 2)
-                        totalDebt = float(credit.totalDebt) - float(amount)
-                    credit.totalDebt = totalDebt
-                    credit.save()
-
-                    method = Method_pay.objects.get(pk=request.POST['method_pay'])
-
-                    newDetCredit = DetCredit()
-                    newDetCredit.credit_id = credit.id
-                    newDetCredit.last_credit_date = datejoined
-                    newDetCredit.method_pay_id = method.id
-                    newDetCredit.datehour = dateHour.strftime('%Y-%m-%d %I:%M %p')
-                    newDetCredit.operation = '-'
-                    newDetCredit.quantity = float(amount)
-                    newDetCredit.quantitybs = float(amountBs)
-                    newDetCredit.description = ' Método: ' + str(method.name) + '. ' + request.POST['description']
-                    newDetCredit.save()
-
-                    check_pay_all = request.POST.get('checkPayAll') == '1'
-                    if check_pay_all and credit.totalDebt > 0:
-                        residuo = float(credit.totalDebt)
-                        
-                        closeCredit = DetCredit()
-                        closeCredit.credit_id = credit.id
-                        closeCredit.last_credit_date = datejoined
-                        closeCredit.method_pay_id = 1
-                        closeCredit.datehour = dateHour.strftime('%Y-%m-%d %I:%M %p')
-                        closeCredit.operation = '-'
-                        closeCredit.quantity = residuo
-                        closeCredit.quantitybs = round((residuo * float(dl_value)), 2)
-                        closeCredit.description = 'Marcado manualmente como pagado'
-                        closeCredit.status = 2
-                        closeCredit.save()
-                        
-                        credit.totalDebt = 0
-                        credit.save()
-            elif action == 'delete':
-                group = request.user.groups.first()
-                if group != 1:
-                    data['error'] = 'Disculpe, usted no tiene permisos para ejecutar esta acción'
-                else:
-                    Credit.objects.using(db).get(pk=request.POST['id']).delete()
-            elif action == 'deleteItem':
-                print('Entro en el delelte', request.POST)
-                group = request.user.groups.first()
-                if group.id != 1:
-                    data['error'] = 'Disculpe, usted no tiene permisos para ejecutar esta acción'
-                else:
-                    with transaction.atomic():
-                        d = DetCredit.objects.get(pk=request.POST['id'])
-
-                        c = Credit.objects.get(pk=d.credit.id)
-                        c.totalDebt = float(c.totalDebt) + float(d.quantity)
-                        c.save()
-
-                        d.status = 0
-                        d.save()
-            else:
-                data['error'] = 'Ha ocurrido un error'
-        except Exception as e:
-            data['error'] = str(e)
+            action = request.POST.get('action', '')
+            if action not in self.ACTIONS:
+                raise ActionError('Acción no válida.')
+            method_name, perms = self.ACTIONS[action]
+            if perms:
+                self._require_permissions(perms)
+            data = getattr(self, method_name)(request)
+        except ActionError as e:
+            data = {'error': str(e)}
+        except PermissionDenied as e:
+            data = {'error': str(e) or 'Disculpe, usted no tiene permisos para ejecutar esta acción.'}
+        except IntegrityError:
+            logger.warning('IntegrityError en CreditListView', exc_info=True)
+            data = {'error': 'No se pudo guardar porque otro usuario registró o modificó el mismo dato '
+                             'al mismo tiempo. Actualice la lista e intente de nuevo.'}
+        except Exception:
+            logger.exception('Error inesperado en CreditListView')
+            data = {'error': 'Ha ocurrido un error inesperado. Intente de nuevo.'}
         return JsonResponse(data, safe=False)
 
-    def get_methods_pay(self):
+    # ------------------------------------------------------------------
+    def _sede_scoped(self, request):
+        queryset = Credit.objects.select_related('client', 'sede')
+        sede_id = get_active_sede_id(request)
+        if sede_id is not None:
+            return queryset.filter(sede_id=sede_id)
+        return queryset.filter(sede_id__in=allowed_sede_ids(request.user))
+
+    def _search_data(self, request):
+        p = request.POST
+        show_all_dates = _to_int(p.get('all', '0'), 'Filtro') == 1
+        include_paid = _to_int(p.get('include', '0'), 'Filtro') == 1
+        rate = _get_rate()
+
+        queryset = self._sede_scoped(request)
+        if not show_all_dates:
+            start = p.get('start')
+            end = p.get('end')
+            if start:
+                queryset = queryset.filter(last_credit_date__gte=start)
+            if end:
+                queryset = queryset.filter(last_credit_date__lte=end)
+        if not include_paid:
+            queryset = queryset.exclude(totalDebt__lte=0)
+
         data = []
-        for i in Method_pay.objects.exclude(pk=1):
-            data.append(i.toJSON())
+        for credit in queryset:
+            item = credit.toJSON()
+            item['dl'] = float(rate)
+            item['totalDebtBs'] = float((credit.totalDebt * rate).quantize(Decimal('0.01')))
+            data.append(item)
         return data
-    
+
+    def _search_detail(self, request):
+        credit_id = _to_int(request.POST.get('id'), 'Crédito')
+        if not self._sede_scoped(request).filter(pk=credit_id).exists():
+            raise ActionError(NOT_FOUND_MESSAGE)
+        queryset = (DetCredit.objects
+                    .filter(credit_id=credit_id).exclude(status=0)
+                    .select_related('method_pay', 'sale').order_by('id'))
+        return [det.toJSON() for det in queryset]
+
+    def _lock_credit(self, request, credit_id):
+        try:
+            return (Credit.objects.select_for_update()
+                    .get(pk=credit_id, sede_id__in=allowed_sede_ids(request.user)))
+        except Credit.DoesNotExist:
+            raise ActionError(NOT_FOUND_MESSAGE)
+
+    def _payment(self, request):
+        p = request.POST
+        credit_id = _to_int(p.get('idCredit'), 'Crédito')
+        total_payment = _to_decimal(p.get('totalPayment'), 'Monto a abonar', min_value=Decimal('0.01'))
+        try:
+            method = Method_pay.objects.get(pk=_to_int(p.get('method_pay'), 'Método de pago'))
+        except Method_pay.DoesNotExist:
+            raise ActionError('Método de pago inválido.')
+
+        rate = _get_rate()
+        if rate <= 0:
+            raise ActionError('La tasa del dólar configurada no es válida.')
+
+        date_joined_str = _clean(p.get('datejoined'))
+        if date_joined_str:
+            try:
+                date_obj = datetime.strptime(date_joined_str, '%Y-%m-%d').date()
+            except ValueError:
+                raise ActionError('Fecha inválida.')
+            date_hour = datetime.combine(date_obj, timezone.localtime(timezone.now()).time())
+        else:
+            date_obj = date.today()
+            date_hour = timezone.localtime(timezone.now())
+
+        with transaction.atomic():
+            credit = self._lock_credit(request, credit_id)
+
+            # El monto se convierte SIEMPRE a $ antes de compararlo con la
+            # deuda (que está en $): compararlos sin convertir, como hacía el
+            # código anterior, mezclaba unidades cuando se pagaba en Bs.
+            if method.type_symbol == 'Bs':
+                amount_bs = total_payment
+                amount = (total_payment / rate).quantize(Decimal('0.01'))
+            else:
+                amount = total_payment
+                amount_bs = (total_payment * rate).quantize(Decimal('0.01'))
+
+            if amount > credit.totalDebt:
+                raise ActionError('El abono no puede ser mayor que la deuda.')
+
+            credit.totalDebt = credit.totalDebt - amount
+            credit.save(update_fields=['totalDebt'])
+
+            DetCredit.objects.create(
+                credit=credit, last_credit_date=date_obj, method_pay=method,
+                datehour=date_hour.strftime('%Y-%m-%d %I:%M %p'), operation='-',
+                quantity=amount, quantitybs=amount_bs,
+                description=f'Método: {method.name}. {_clean(p.get("description"))}',
+            )
+
+            if _clean(p.get('checkPayAll')) == '1' and credit.totalDebt > 0:
+                residuo = credit.totalDebt
+                DetCredit.objects.create(
+                    credit=credit, last_credit_date=date_obj, method_pay_id=1,
+                    datehour=date_hour.strftime('%Y-%m-%d %I:%M %p'), operation='-',
+                    quantity=residuo, quantitybs=(residuo * rate).quantize(Decimal('0.01')),
+                    description='Marcado manualmente como pagado', status=2,
+                )
+                credit.totalDebt = Decimal('0')
+                credit.save(update_fields=['totalDebt'])
+        return {}
+
+    def _delete(self, request):
+        credit_id = _to_int(request.POST.get('id'), 'Crédito')
+        with transaction.atomic():
+            credit = self._lock_credit(request, credit_id)
+            credit.delete()
+        return {}
+
+    def _delete_item(self, request):
+        det_id = _to_int(request.POST.get('id'), 'Abono')
+        with transaction.atomic():
+            try:
+                det = (DetCredit.objects.select_related('credit')
+                       .get(pk=det_id, credit__sede_id__in=allowed_sede_ids(request.user)))
+            except DetCredit.DoesNotExist:
+                raise ActionError('El abono no existe o usted no tiene acceso a su sede.')
+            credit = Credit.objects.select_for_update().get(pk=det.credit_id)
+            credit.totalDebt = credit.totalDebt + det.quantity
+            credit.save(update_fields=['totalDebt'])
+            det.status = 0
+            det.save(update_fields=['status'])
+        return {}
+
+    # ------------------------------------------------------------------
+    def get_methods_pay(self):
+        return [m.toJSON() for m in Method_pay.objects.exclude(pk=1)]
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'Listado de Creditos'
-        context['dl'] = get_dollar()
         context['month'] = date.today().month
         context['monthName'] = getMonthName(int(date.today().month))
         context['year'] = date.today().year
-        context['form'] = DetCreditForm()
         context['data'] = getCompanyData()
         context['today'] = date.today()
         context['events'] = get_events_today()
@@ -190,88 +219,55 @@ class CreditListView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
         context['methods'] = self.get_methods_pay()
         return context
 
-class CreditReportPdfView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
+
+class CreditReportPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
     permission_required = 'view_credit'
 
     def link_callback(self, uri, rel):
-            """
-            Convert HTML URIs to absolute system paths so xhtml2pdf can access those
-            resources
-            """
-            result = finders.find(uri)
-            if result:
-                    if not isinstance(result, (list, tuple)):
-                            result = [result]
-                    result = list(os.path.realpath(path) for path in result)
-                    path=result[0]
-            else:
-                    sUrl = settings.STATIC_URL        # Typically /static/
-                    sRoot = settings.STATIC_ROOT      # Typically /home/userX/project_static/
-                    mUrl = settings.MEDIA_URL         # Typically /media/
-                    mRoot = settings.MEDIA_ROOT       # Typically /home/userX/project_static/media/
+        return safe_pdf_link_callback(uri)
 
-                    if uri.startswith(mUrl):
-                            path = os.path.join(mRoot, uri.replace(mUrl, ""))
-                    elif uri.startswith(sUrl):
-                            path = os.path.join(sRoot, uri.replace(sUrl, ""))
-                    else:
-                            return uri
+    def _sede_scoped(self, request):
+        queryset = Credit.objects.all()
+        sede_id = get_active_sede_id(request)
+        if sede_id is not None:
+            return queryset.filter(sede_id=sede_id)
+        return queryset.filter(sede_id__in=allowed_sede_ids(request.user))
 
-            # make sure that file exists
-            if not os.path.isfile(path):
-                    raise Exception(
-                            'media URI must start with %s or %s' % (sUrl, mUrl)
-                    )
-            return path
-
-    def getCredit(self, start, end):
+    def getCredit(self, request, start, end):
         data = []
         try:
-            allCredit = Credit.objects.filter(last_credit_date__gte=start, last_credit_date__lte=end)
-            for c in allCredit:
+            queryset = self._sede_scoped(request).filter(last_credit_date__gte=start, last_credit_date__lte=end)
+            for c in queryset:
                 item = c.toJSON()
                 item['dateformat'] = c.last_credit_date.strftime('%d/%m/%Y')
                 data.append(item)
-        except:
-            pass
+        except Exception:
+            logger.exception('Error generando reporte de créditos')
         return data
-    
-    # @pdf_decorator(pdfname='new_filename.pdf')
+
     def get(self, request, *args, **kwargs):
         try:
             template = get_template('credit/reportCredit.html')
+            allCredits = self.getCredit(request, self.kwargs['start'], self.kwargs['end'])
+            quantity = len(allCredits)
+            total = sum(float(i['totalDebt']) for i in allCredits)
 
-            allCredits = self.getCredit(self.kwargs['start'], self.kwargs['end'])
-            quantity = 0
-            total = 0
-
-            try:
-                for i in allCredits:
-                    quantity += 1
-                    total += float(i['totalDebt'])
-            except:
-                pass
-            
             server_url = request.build_absolute_uri('/')
-            dataCompany = getCompanyData()
             context = {
-                'day': self.kwargs['start'] + ' - ' + self.kwargs['end'],
+                'day': f"{self.kwargs['start']} - {self.kwargs['end']}",
                 'allCredits': allCredits,
                 'quantity': quantity,
                 'total': total,
-                'comp': dataCompany,
+                'comp': getCompanyData(),
                 'url': getStaticUrl(),
                 'icon': server_url + 'media/img/logo/logo.png',
             }
             html = template.render(context)
             response = HttpResponse(content_type='application/pdf')
-            
-            pisa_status = pisa.CreatePDF(
-                html, dest=response,
-                link_callback=self.link_callback    
-            )
+            status = pisa.CreatePDF(html, dest=response, link_callback=self.link_callback)
+            if status.err:
+                raise RuntimeError('xhtml2pdf reportó errores al generar el PDF.')
             return response
-        except:
-            pass
+        except Exception:
+            logger.exception('Error generando el PDF de créditos')
         return HttpResponseRedirect(reverse_lazy('crud:credit_list'))
-

@@ -1,56 +1,87 @@
-from django.http import JsonResponse, HttpResponse, HttpResponseRedirect, HttpRequest
-from django.views.generic import ListView, CreateView, UpdateView, DeleteView, View
-from django.views.decorators.csrf import csrf_exempt
-from django.utils.decorators import method_decorator
-from django.urls import reverse_lazy
-from django.db import transaction
-from datetime import date, datetime, timedelta
-import json
-from django.utils import timezone
+## Presupuestos: multisede. Budget ya se crea con sede desde el módulo de
+## Ventas (_add_budget); aquí falta que el listado, el borrado y el PDF la
+## respeten. Ver mf/crud/sede_utils.py.
+import logging
+from datetime import date
 
-
-from mf.crud.mixins import IsSuperuserMixin, ValidatePermissionMixin
 from django.contrib.auth.mixins import LoginRequiredMixin
-
-from mf.crud.models import Budget, DetBudget
-from mf.crud.functions import *
-from django.db.models import Q
-
-import os
-from django.conf import settings
+from django.core.exceptions import PermissionDenied
+from django.db import IntegrityError, transaction
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.template.loader import get_template
+from django.urls import reverse_lazy
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
+from django.views.generic import TemplateView
 from xhtml2pdf import pisa
-# from django_xhtml2pdf.utils import pdf_decorator
-from django.contrib.staticfiles import finders
 
-class BudgetListView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
-    model = Budget
+from mf.crud.functions import getCompanyData, get_dollar, get_events_today, get_q_events_today, getStaticUrl
+from mf.crud.mixins import ValidatePermissionMixin
+from mf.crud.models import Budget
+from mf.crud.sede_utils import allowed_sede_ids, get_active_sede_id
+from mf.crud.view_utils import ActionError, RequirePermissionsMixin, safe_pdf_link_callback, to_int as _to_int
+
+logger = logging.getLogger(__name__)
+
+
+class BudgetListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermissionsMixin, TemplateView):
     template_name = 'budget/list.html'
     permission_required = 'view_sale'
+
+    ACTIONS = {
+        'searchdata': ('_search_data', None),
+        'delete': ('_delete', ['delete_budget']),
+    }
 
     @method_decorator(csrf_exempt)
     def dispatch(self, request, *args, **kwargs):
         return super().dispatch(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
-        data = {}
-        db = 'default'
         try:
-            sede = request.POST['sede']
-            action = request.POST['action']
-            if action == 'searchdata':
-                data = []
-                for i in Budget.objects.using(db).all():
-                    item = i.toJSON()
-                    data.append(item)
-            elif action == 'delete':
-                Budget.objects.using(db).get(pk=request.POST['id']).delete()
-            else:
-                data['error'] = 'Ha ocurrido un error'
-        except Exception as e:
-            data['error'] = str(e)
+            action = request.POST.get('action', '')
+            if action not in self.ACTIONS:
+                raise ActionError('Acción no válida.')
+            method_name, perms = self.ACTIONS[action]
+            if perms:
+                self._require_permissions(perms)
+            data = getattr(self, method_name)(request)
+        except ActionError as e:
+            data = {'error': str(e)}
+        except PermissionDenied as e:
+            data = {'error': str(e) or 'Disculpe, usted no tiene permisos para ejecutar esta acción.'}
+        except IntegrityError:
+            logger.warning('IntegrityError en BudgetListView', exc_info=True)
+            data = {'error': 'No se pudo guardar porque otro usuario registró o modificó el mismo dato '
+                             'al mismo tiempo. Actualice la lista e intente de nuevo.'}
+        except Exception:
+            logger.exception('Error inesperado en BudgetListView')
+            data = {'error': 'Ha ocurrido un error inesperado. Intente de nuevo.'}
         return JsonResponse(data, safe=False)
 
+    # ------------------------------------------------------------------
+    def _sede_scoped(self, request):
+        queryset = Budget.objects.select_related('client')
+        sede_id = get_active_sede_id(request)
+        if sede_id is not None:
+            return queryset.filter(sede_id=sede_id)
+        return queryset.filter(sede_id__in=allowed_sede_ids(request.user))
+
+    def _search_data(self, request):
+        return [b.toJSON() for b in self._sede_scoped(request)]
+
+    def _delete(self, request):
+        budget_id = _to_int(request.POST.get('id'), 'Presupuesto')
+        with transaction.atomic():
+            try:
+                budget = (Budget.objects.select_for_update()
+                          .get(pk=budget_id, sede_id__in=allowed_sede_ids(request.user)))
+            except Budget.DoesNotExist:
+                raise ActionError('El presupuesto no existe o usted no tiene acceso a su sede.')
+            budget.delete()
+        return {}
+
+    # ------------------------------------------------------------------
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'Listado de presupuestos'
@@ -63,67 +94,34 @@ class BudgetListView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
         context['q_events'] = get_q_events_today()
         return context
 
-class BudgetInvoicePdfView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
+
+class BudgetInvoicePdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
     permission_required = 'view_sale'
 
     def link_callback(self, uri, rel):
-            """
-            Convert HTML URIs to absolute system paths so xhtml2pdf can access those
-            resources
-            """
-            result = finders.find(uri)
-            if result:
-                    if not isinstance(result, (list, tuple)):
-                            result = [result]
-                    result = list(os.path.realpath(path) for path in result)
-                    path=result[0]
-            else:
-                    sUrl = settings.STATIC_URL        # Typically /static/
-                    sRoot = settings.STATIC_ROOT      # Typically /home/userX/project_static/
-                    mUrl = settings.MEDIA_URL         # Typically /media/
-                    mRoot = settings.MEDIA_ROOT       # Typically /home/userX/project_static/media/
+        return safe_pdf_link_callback(uri)
 
-                    if uri.startswith(mUrl):
-                            path = os.path.join(mRoot, uri.replace(mUrl, ""))
-                    elif uri.startswith(sUrl):
-                            path = os.path.join(sRoot, uri.replace(sUrl, ""))
-                    else:
-                            return uri
-
-            # make sure that file exists
-            if not os.path.isfile(path):
-                    raise Exception(
-                            'media URI must start with %s or %s' % (sUrl, mUrl)
-                    )
-            return path
-
-    # @pdf_decorator(pdfname='new_filename.pdf')
     def get(self, request, *args, **kwargs):
         try:
-            db = 'default'
+            budget = Budget.objects.select_related('client', 'sede').get(
+                pk=self.kwargs['s'], sede_id__in=allowed_sede_ids(request.user),
+            )
             template = get_template('budget/budget.html')
-            direction = []
-            
-            budget = Budget.objects.get(pk=self.kwargs['s'])
             server_url = request.build_absolute_uri('/')
-
-            dataCompany = getCompanyData()
             context = {
                 'sale': budget,
-                'comp': dataCompany,
+                'comp': getCompanyData(),
                 'url': getStaticUrl(),
-                'icon': 'https://jeantren-86cc3b8c232c.herokuapp.com/media/img/logo/logo.png',
+                'icon': server_url + 'media/img/logo/logo.png',
             }
             html = template.render(context)
             response = HttpResponse(content_type='application/pdf')
-            # response['Content-Disposition'] = 'attachment; filename="/Users/Isela/Desktop/'+n_order+'.pdf"'
-             
-            pisa_status = pisa.CreatePDF(
-                html, dest=response,
-                link_callback=self.link_callback    
-            )
+            status = pisa.CreatePDF(html, dest=response, link_callback=self.link_callback)
+            if status.err:
+                raise RuntimeError('xhtml2pdf reportó errores al generar el PDF.')
             return response
-        except:
-            pass
+        except Budget.DoesNotExist:
+            logger.warning('Intento de imprimir un presupuesto inexistente o de otra sede (id=%s)', self.kwargs.get('s'))
+        except Exception:
+            logger.exception('Error generando el PDF de presupuesto')
         return HttpResponseRedirect(reverse_lazy('crud:budget_list'))
-

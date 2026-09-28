@@ -1,6 +1,11 @@
 var tableBudget;
-var sede = localStorage.getItem('sede');
-var sede_id = 0;
+
+// Escapa texto antes de insertarlo como HTML: sin esto, un nombre de
+// cliente como <img src=x onerror=...> se ejecutaba en el navegador de
+// cualquiera que abriera este listado (XSS almacenado).
+function escapeHtml(value) {
+  return $('<div>').text(value == null ? '' : value).html();
+}
 
 function getData() {
   tableBudget = $('#data').DataTable({
@@ -18,7 +23,6 @@ function getData() {
       url: window.location.pathname,
       type: 'POST',
       data: {
-        sede: sede,
         action: 'searchdata',
       },
       dataSrc: '',
@@ -47,7 +51,7 @@ function getData() {
       {
         targets: [-3],
         render: function (data, type, row) {
-          let client = `<i>${data.names} (${data.ci}) ${data.contact}</i>`;
+          let client = `<i>${escapeHtml(data.names)} (${escapeHtml(data.ci)}) ${escapeHtml(data.contact)}</i>`;
           return client;
         },
       },
@@ -93,7 +97,6 @@ $(function () {
       let tr = tableBudget.cell($(this).closest('td, li')).index();
       let data = tableBudget.row(tr.row).data();
       let parameters = new FormData();
-      parameters.append('sede', '');
       parameters.append('action', 'delete');
       parameters.append('id', data.id);
       submit_with_ajax_msj(
@@ -103,7 +106,9 @@ $(function () {
         parameters,
         function (response) {
           alertSweetSuccess('Presupuesto eliminado con éxito');
-          setTimeout(tableBudget.ajax.reload(), 5000);
+          setTimeout(function () {
+            tableBudget.ajax.reload();
+          }, 1200);
         }
       );
     });

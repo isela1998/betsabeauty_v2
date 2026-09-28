@@ -1,129 +1,178 @@
-from django.http import JsonResponse, HttpResponse, HttpResponseRedirect, HttpRequest
-from django.views.generic import ListView, CreateView, UpdateView, DeleteView, View
-from django.views.decorators.csrf import csrf_exempt
-from django.utils.decorators import method_decorator
-from django.urls import reverse_lazy
-from django.db import transaction
-from datetime import date, datetime, timedelta
-import json
-from django.utils import timezone
+## Cuentas por pagar: multisede. Cada Debt queda anclada a UNA sede (la
+## activa de la sesión, o la elegida explícitamente por un superusuario).
+## Ver mf/crud/sede_utils.py.
+import logging
+from datetime import date
+from decimal import Decimal
 
-
-from mf.crud.mixins import IsSuperuserMixin, ValidatePermissionMixin
 from django.contrib.auth.mixins import LoginRequiredMixin
-
-from mf.crud.models import Debt, DetDebt
-from mf.crud.forms import DebtForm
-from mf.crud.functions import *
-from django.db.models import Q
-
-import os
-from django.conf import settings
+from django.core.exceptions import PermissionDenied
+from django.db import IntegrityError, transaction
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.template.loader import get_template
+from django.urls import reverse_lazy
+from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
+from django.views.generic import TemplateView
 from xhtml2pdf import pisa
-# from django_xhtml2pdf.utils import pdf_decorator
-from django.contrib.staticfiles import finders
 
-class DebtListView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
-    model = Debt
+from mf.crud.forms import DebtForm
+from mf.crud.functions import (
+    getCompanyData, get_events_today, get_q_events_today, getMonthName, getStaticUrl,
+)
+from mf.crud.mixins import ValidatePermissionMixin
+from mf.crud.models import Debt, DetDebt
+from mf.crud.sede_utils import allowed_sede_ids, get_active_sede_id, resolve_write_sede_id
+from mf.crud.view_utils import (
+    ActionError, RequirePermissionsMixin, safe_pdf_link_callback,
+    clean as _clean, to_int as _to_int, to_decimal as _to_decimal, form_errors as _form_errors,
+)
+
+logger = logging.getLogger(__name__)
+
+NOT_FOUND_MESSAGE = 'La cuenta no existe o usted no tiene acceso a su sede.'
+
+
+class DebtListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermissionsMixin, TemplateView):
     template_name = 'debt/list.html'
     permission_required = 'view_debt'
+
+    ACTIONS = {
+        'searchdata': ('_search_data', None),
+        'searchdata2': ('_search_detail', None),
+        'addDebt': ('_add_debt', ['add_debt']),
+        'payment': ('_payment', ['change_debt']),
+        'increase': ('_increase', ['change_debt']),
+        'delete': ('_delete', ['delete_debt']),
+    }
 
     @method_decorator(csrf_exempt)
     def dispatch(self, request, *args, **kwargs):
         return super().dispatch(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
-        data = {}
-        db = 'default'
         try:
-            sede = ''
-            action = request.POST['action']
-            if action == 'searchdata':
-                data = []
-                for i in Debt.objects.using(db).filter(last_credit_date__gte=request.POST['start'], last_credit_date__lte=request.POST['end']):
-                    item = i.toJSON()
-                    data.append(item)
-            elif action == 'searchdata2':
-                data = []
-                for i in DetDebt.objects.filter(debt__id=request.POST['id']):
-                    item = i.toJSON()
-                    data.append(item)
-            elif action == 'addDebt':
-                dateHour = timezone.localtime(timezone.now())
-                datejoined = date.today().strftime('%Y-%m-%d')
-
-                newDebt = Debt()
-                newDebt.name = request.POST['name']
-                newDebt.last_credit_date = request.POST['last_credit_date']
-                newDebt.datehour = dateHour.strftime('%Y-%m-%d %I:%M %p')
-                newDebt.totalDebt = float(request.POST['totalDebt'])
-                newDebt.save()
-
-                newDetDebt = DetDebt()
-                newDetDebt.last_credit_date = request.POST['last_credit_date']
-                newDetDebt.datehour = newDebt.datehour
-                newDetDebt.debt_id = newDebt.id
-                newDetDebt.operation = '+'
-                newDetDebt.quantity = float(request.POST['totalDebt'])
-                newDetDebt.description = request.POST['description']
-                newDetDebt.save()
-            elif action == 'payment':
-                dateHour = timezone.localtime(timezone.now())
-                datejoined = date.today().strftime('%Y-%m-%d')
-                debt = Debt.objects.get(pk=request.POST['idDebt'])
-
-                if(float(request.POST['totalPayment']) > float(debt.totalDebt)):
-                    data['error'] = 'El abono no puede ser mayor que la deuda'
-                else:
-                    with transaction.atomic():
-                        debt.totalDebt = float(debt.totalDebt) - float(request.POST['totalPayment'])
-                        debt.save()
-
-                        newDetDebt = DetDebt()
-                        newDetDebt.debt_id = debt.id
-                        newDetDebt.last_debt_date = datejoined
-                        newDetDebt.datehour = dateHour.strftime('%Y-%m-%d %I:%M %p')
-                        newDetDebt.operation = '-'
-                        newDetDebt.quantity = float(request.POST['totalPayment'])
-                        newDetDebt.description = request.POST['description']
-                        newDetDebt.save()
-            elif action == 'increase':
-                dateHour = timezone.localtime(timezone.now())
-                datejoined = date.today().strftime('%Y-%m-%d')
-                debt = Debt.objects.get(pk=request.POST['idIncreaseDebt'])
-
-                with transaction.atomic():
-                    debt.totalDebt = float(debt.totalDebt) + float(request.POST['totalPayment'])
-                    debt.save()
-
-                    newDetDebt = DetDebt()
-                    newDetDebt.debt_id = debt.id
-                    newDetDebt.last_debt_date = datejoined
-                    newDetDebt.datehour = dateHour.strftime('%Y-%m-%d %I:%M %p')
-                    newDetDebt.operation = '+'
-                    newDetDebt.quantity = float(request.POST['totalPayment'])
-                    newDetDebt.description = request.POST['description']
-                    newDetDebt.save()
-            elif action == 'delete':
-                perms = ['delete_product']
-                group = request.user.groups.first()
-                authorized = ValidatePermissions(perms, group)
-                if(authorized == False):
-                    data['error'] = 'Disculpe, usted no tiene permisos para ejecutar esta acción'
-                elif(authorized == True):
-                    Debt.objects.using(db).get(pk=request.POST['id']).delete()
-            else:
-                data['error'] = 'Ha ocurrido un error'
-        except Exception as e:
-            data['error'] = str(e)
+            action = request.POST.get('action', '')
+            if action not in self.ACTIONS:
+                raise ActionError('Acción no válida.')
+            method_name, perms = self.ACTIONS[action]
+            if perms:
+                self._require_permissions(perms)
+            data = getattr(self, method_name)(request)
+        except ActionError as e:
+            data = {'error': str(e)}
+        except PermissionDenied as e:
+            data = {'error': str(e) or 'Disculpe, usted no tiene permisos para ejecutar esta acción.'}
+        except IntegrityError:
+            logger.warning('IntegrityError en DebtListView', exc_info=True)
+            data = {'error': 'No se pudo guardar porque otro usuario registró o modificó el mismo dato '
+                             'al mismo tiempo. Actualice la lista e intente de nuevo.'}
+        except Exception:
+            logger.exception('Error inesperado en DebtListView')
+            data = {'error': 'Ha ocurrido un error inesperado. Intente de nuevo.'}
         return JsonResponse(data, safe=False)
 
+    # ------------------------------------------------------------------
+    def _sede_scoped(self, request):
+        queryset = Debt.objects.all()
+        sede_id = get_active_sede_id(request)
+        if sede_id is not None:
+            return queryset.filter(sede_id=sede_id)
+        return queryset.filter(sede_id__in=allowed_sede_ids(request.user))
+
+    def _search_data(self, request):
+        start = request.POST.get('start')
+        end = request.POST.get('end')
+        queryset = self._sede_scoped(request)
+        if start:
+            queryset = queryset.filter(last_credit_date__gte=start)
+        if end:
+            queryset = queryset.filter(last_credit_date__lte=end)
+        return [d.toJSON() for d in queryset]
+
+    def _search_detail(self, request):
+        debt_id = _to_int(request.POST.get('id'), 'Cuenta')
+        if not self._sede_scoped(request).filter(pk=debt_id).exists():
+            raise ActionError(NOT_FOUND_MESSAGE)
+        return [d.toJSON() for d in DetDebt.objects.filter(debt_id=debt_id).order_by('id')]
+
+    def _add_debt(self, request):
+        sede_id = resolve_write_sede_id(request, request.POST.get('sede'))
+        form = DebtForm(request.POST)
+        if not form.is_valid():
+            raise ActionError(_form_errors(form))
+
+        now_local = timezone.localtime(timezone.now())
+        # sede/datehour no son campos del form (los asigna la vista); hay que
+        # fijarlos en la instancia ANTES de guardar, porque sede es una FK
+        # obligatoria y DebtForm.save() (sobreescrito abajo) hace el guardado
+        # real internamente.
+        form.instance.sede_id = sede_id
+        form.instance.datehour = now_local.strftime('%Y-%m-%d %I:%M %p')
+
+        with transaction.atomic():
+            form.save()
+            debt = form.instance
+            if not debt.pk:
+                raise ActionError('No se pudo guardar la cuenta. Intente de nuevo.')
+            DetDebt.objects.create(
+                debt=debt, last_debt_date=debt.last_credit_date, datehour=debt.datehour,
+                operation='+', quantity=debt.totalDebt, description=debt.description,
+            )
+        return {'id': debt.id}
+
+    def _lock_debt(self, request, debt_id):
+        try:
+            return (Debt.objects.select_for_update()
+                    .get(pk=debt_id, sede_id__in=allowed_sede_ids(request.user)))
+        except Debt.DoesNotExist:
+            raise ActionError(NOT_FOUND_MESSAGE)
+
+    def _payment(self, request):
+        p = request.POST
+        debt_id = _to_int(p.get('idDebt'), 'Cuenta')
+        amount = _to_decimal(p.get('totalPayment'), 'Abono', min_value=Decimal('0.01'))
+        with transaction.atomic():
+            debt = self._lock_debt(request, debt_id)
+            if amount > debt.totalDebt:
+                raise ActionError('El abono no puede ser mayor que la deuda.')
+            now_local = timezone.localtime(timezone.now())
+            debt.totalDebt = debt.totalDebt - amount
+            debt.save(update_fields=['totalDebt'])
+            DetDebt.objects.create(
+                debt=debt, last_debt_date=date.today(), datehour=now_local.strftime('%Y-%m-%d %I:%M %p'),
+                operation='-', quantity=amount, description=_clean(p.get('description')),
+            )
+        return {}
+
+    def _increase(self, request):
+        p = request.POST
+        debt_id = _to_int(p.get('idIncreaseDebt'), 'Cuenta')
+        amount = _to_decimal(p.get('totalPayment'), 'Monto', min_value=Decimal('0.01'))
+        with transaction.atomic():
+            debt = self._lock_debt(request, debt_id)
+            now_local = timezone.localtime(timezone.now())
+            debt.totalDebt = debt.totalDebt + amount
+            debt.save(update_fields=['totalDebt'])
+            DetDebt.objects.create(
+                debt=debt, last_debt_date=date.today(), datehour=now_local.strftime('%Y-%m-%d %I:%M %p'),
+                operation='+', quantity=amount, description=_clean(p.get('description')),
+            )
+        return {}
+
+    def _delete(self, request):
+        debt_id = _to_int(request.POST.get('id'), 'Cuenta')
+        with transaction.atomic():
+            debt = self._lock_debt(request, debt_id)
+            debt.delete()
+        return {}
+
+    # ------------------------------------------------------------------
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'Listado de cuentas por pagar'
         context['form'] = DebtForm()
-        context['dl'] = get_dollar()
         context['month'] = date.today().month
         context['monthName'] = getMonthName(int(date.today().month))
         context['year'] = date.today().year
@@ -133,88 +182,55 @@ class DebtListView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
         context['q_events'] = get_q_events_today()
         return context
 
-class DebtReportPdfView(LoginRequiredMixin, ValidatePermissionMixin, ListView):
-    permission_required = 'add_user'
+
+class DebtReportPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
+    permission_required = 'view_debt'
 
     def link_callback(self, uri, rel):
-            """
-            Convert HTML URIs to absolute system paths so xhtml2pdf can access those
-            resources
-            """
-            result = finders.find(uri)
-            if result:
-                    if not isinstance(result, (list, tuple)):
-                            result = [result]
-                    result = list(os.path.realpath(path) for path in result)
-                    path=result[0]
-            else:
-                    sUrl = settings.STATIC_URL        # Typically /static/
-                    sRoot = settings.STATIC_ROOT      # Typically /home/userX/project_static/
-                    mUrl = settings.MEDIA_URL         # Typically /media/
-                    mRoot = settings.MEDIA_ROOT       # Typically /home/userX/project_static/media/
+        return safe_pdf_link_callback(uri)
 
-                    if uri.startswith(mUrl):
-                            path = os.path.join(mRoot, uri.replace(mUrl, ""))
-                    elif uri.startswith(sUrl):
-                            path = os.path.join(sRoot, uri.replace(sUrl, ""))
-                    else:
-                            return uri
+    def _sede_scoped(self, request):
+        queryset = Debt.objects.all()
+        sede_id = get_active_sede_id(request)
+        if sede_id is not None:
+            return queryset.filter(sede_id=sede_id)
+        return queryset.filter(sede_id__in=allowed_sede_ids(request.user))
 
-            # make sure that file exists
-            if not os.path.isfile(path):
-                    raise Exception(
-                            'media URI must start with %s or %s' % (sUrl, mUrl)
-                    )
-            return path
-
-    def getDebt(self, start, end):
+    def getDebt(self, request, start, end):
         data = []
         try:
-            allDebt = Debt.objects.filter(last_credit_date__gte=start, last_credit_date__lte=end)
-            for d in allDebt:
+            queryset = self._sede_scoped(request).filter(last_credit_date__gte=start, last_credit_date__lte=end)
+            for d in queryset:
                 item = d.toJSON()
                 item['dateformat'] = d.last_credit_date.strftime('%d/%m/%Y')
                 data.append(item)
-        except:
-            pass
+        except Exception:
+            logger.exception('Error generando reporte de cuentas por pagar')
         return data
-    
-    # @pdf_decorator(pdfname='new_filename.pdf')
+
     def get(self, request, *args, **kwargs):
         try:
             template = get_template('debt/reportDebt.html')
+            allDebts = self.getDebt(request, self.kwargs['start'], self.kwargs['end'])
+            quantity = len(allDebts)
+            total = sum(float(i['totalDebt']) for i in allDebts)
 
-            allDebts = self.getDebt(self.kwargs['start'], self.kwargs['end'])
-            quantity = 0
-            total = 0
-
-            try:
-                for i in allDebts:
-                    quantity += 1
-                    total += float(i['totalDebt'])
-            except:
-                pass
-            
             server_url = request.build_absolute_uri('/')
-            dataCompany = getCompanyData()
             context = {
-                'day': self.kwargs['start'] + ' - ' + self.kwargs['end'],
+                'day': f"{self.kwargs['start']} - {self.kwargs['end']}",
                 'allDebts': allDebts,
                 'quantity': quantity,
                 'total': total,
-                'comp': dataCompany,
+                'comp': getCompanyData(),
                 'url': getStaticUrl(),
                 'icon': server_url + 'media/img/logo/logo.png',
             }
             html = template.render(context)
             response = HttpResponse(content_type='application/pdf')
-            
-            pisa_status = pisa.CreatePDF(
-                html, dest=response,
-                link_callback=self.link_callback    
-            )
+            status = pisa.CreatePDF(html, dest=response, link_callback=self.link_callback)
+            if status.err:
+                raise RuntimeError('xhtml2pdf reportó errores al generar el PDF.')
             return response
-        except:
-            pass
+        except Exception:
+            logger.exception('Error generando el PDF de cuentas por pagar')
         return HttpResponseRedirect(reverse_lazy('crud:debt_list'))
-

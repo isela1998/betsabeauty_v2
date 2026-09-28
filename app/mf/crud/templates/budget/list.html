@@ -33,16 +33,3 @@
     <i class="fas fa-boxes"></i> Ir a Facturación
 </a>
 {% endblock %}
-
-{% block javascript %}
-<script>
-    $('#form-control-sede').on('change', function () {
-        var select = document.getElementById('form-control-sede');
-        var sede = this.options[select.selectedIndex];
-
-        localStorage.setItem('sede', sede.value);
-
-        window.location.reload();
-    });
-</script>
-{% endblock %}

@@ -1,7 +1,5 @@
 var tableDebt;
 var tbDebt;
-var sede = localStorage.getItem('sede');
-var sede_id = 0;
 
 function getData(start, end) {
   tableDebt = $('#data').DataTable({
@@ -19,7 +17,6 @@ function getData(start, end) {
       url: window.location.pathname,
       type: 'POST',
       data: {
-        sede: '',
         action: 'searchdata',
         start: start,
         end: end,
@@ -89,7 +86,6 @@ function getData2(id) {
       url: window.location.pathname,
       type: 'POST',
       data: {
-        sede: '',
         action: 'searchdata2',
         id: id,
       },
@@ -227,7 +223,9 @@ $(function () {
         parameters,
         function () {
           alertSweetSuccess('Listado de cuentas actualizado');
-          setTimeout(tableDebt.ajax.reload(), 5000);
+          setTimeout(function () {
+            tableDebt.ajax.reload();
+          }, 1200);
         }
       );
     });
@@ -241,7 +239,9 @@ $(function () {
     submit_with_ajax(window.location.pathname, parameters, function () {
       $('#modalIncrease').modal('hide');
       alertSweetSuccess('Cuenta actualizada con éxito');
-      setTimeout(tableDebt.ajax.reload(), 5000);
+      setTimeout(function () {
+        tableDebt.ajax.reload();
+      }, 1200);
     });
   });
 
@@ -252,7 +252,9 @@ $(function () {
     submit_with_ajax(window.location.pathname, parameters, function () {
       $('#modalPayment').modal('hide');
       alertSweetSuccess('Abono registrado');
-      setTimeout(tableDebt.ajax.reload(), 5000);
+      setTimeout(function () {
+        tableDebt.ajax.reload();
+      }, 1200);
     });
   });
 
@@ -263,7 +265,9 @@ $(function () {
     submit_with_ajax(window.location.pathname, parameters, function () {
       $('#modalDebt').modal('hide');
       alertSweetSuccess('Cuenta registrada con éxito');
-      setTimeout(tableDebt.ajax.reload(), 5000);
+      setTimeout(function () {
+        tableDebt.ajax.reload();
+      }, 1200);
     });
   });
 });

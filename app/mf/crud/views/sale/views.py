@@ -25,7 +25,7 @@ from mf.crud.functions import (
 )
 from mf.crud.mixins import ValidatePermissionMixin
 from mf.crud.models import (
-    Budget, CashMovement, Client, Credit, DetBudget, DetCredit, DetSale, Dolar,
+    Budget, CashMovement, Client, Credit, DetBudget, DetCredit, DetSale,
     Method_pay, ProductSede, Sale,
 )
 from mf.crud.sede_utils import (
@@ -285,7 +285,17 @@ class SaleCreateView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
         form = ClientForm(request.POST)
         if not form.is_valid():
             raise ActionError(_form_errors(form))
-        cli = form.save()
+        # ClientForm.save() está sobreescrito en forms.py y devuelve un dict
+        # de control (no la instancia guardada); el guardado real ocurre
+        # igual, así que se usa form.instance para obtener el cliente creado.
+        # Ese mismo override atrapa cualquier excepción del guardado real
+        # (p. ej. una colisión de CI/RIF por una carrera con otra petición)
+        # y la convierte en un dict silencioso: si eso pasa, cli.pk queda en
+        # None y hay que avisarlo en vez de responder como si hubiera éxito.
+        form.save()
+        cli = form.instance
+        if not cli.pk:
+            raise ActionError('No se pudo guardar el cliente. Verifique el CI/RIF e intente de nuevo.')
         return {'id': cli.pk, 'names': cli.names, 'ci': f'{cli.identity}-{cli.ci}'}
 
     def _add_product(self, request):
@@ -548,7 +558,16 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
         allowed = allowed_sede_ids(request.user)
         return Q(sede_id__in=allowed), Q(credit__sede_id__in=allowed), Q(sale__sede_id__in=allowed)
 
-    def getByPayMethod(self, start, end, sale_scope, credit_scope, exchange_rate=1.0):
+    def getByPayMethod(self, start, end, sale_scope, credit_scope):
+        """
+        Para el total en $ de cada método y el gran total general, NUNCA se
+        suman montos en Bs de varios días y se convierten con la tasa de
+        HOY: eso da un número incorrecto en cuanto la tasa cambia de un día
+        a otro dentro del rango. En vez de eso, cada monto en Bs se convierte
+        con la tasa que ya quedó congelada en ESA venta (Sale.rate) o, para
+        movimientos de caja y abonos de crédito, se usa el equivalente en $
+        que ya se guardó al registrarlos (amount_dl / quantity).
+        """
         data = []
         grand_total_usd = 0.0
 
@@ -564,24 +583,31 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                 type_total = m.type_symbol
 
                 sales_amount = 0.0
+                sales_amount_usd = 0.0
                 payments_amount = 0.0
                 cash_in = 0.0
                 cash_out = 0.0
                 quantity = 0
 
                 for s in sales:
-                    if s.method_pay_id == idMethodPay and float(s.received) > 0:
-                        sales_amount += float(s.received)
+                    sale_rate = float(s.rate) if s.rate else 0.0
+                    for received, method_id in (
+                        (s.received, s.method_pay_id),
+                        (s.received1, s.method_pay1_id),
+                        (s.received2, s.method_pay2_id),
+                    ):
+                        if method_id != idMethodPay or float(received) <= 0:
+                            continue
+                        amount = float(received)
+                        sales_amount += amount
+                        sales_amount_usd += amount if type_total == '$' else (
+                            amount / sale_rate if sale_rate > 0 else 0.0)
                         quantity += 1
 
-                    if s.method_pay1_id == idMethodPay and float(s.received1) > 0:
-                        sales_amount += float(s.received1)
-                        quantity += 1
-
-                    if s.method_pay2_id == idMethodPay and float(s.received2) > 0:
-                        sales_amount += float(s.received2)
-                        quantity += 1
-
+                # c.quantity ya está fijado en $ (independiente de la moneda del
+                # método) desde que se creó el abono; c.quantitybs es solo su
+                # equivalente en Bs para mostrar en esta misma moneda.
+                payments_amount_usd = 0.0
                 for c in credits:
                     if c.method_pay_id == idMethodPay:
                         quantity += 1
@@ -589,6 +615,7 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                             payments_amount += float(c.quantity)
                         elif type_total == 'Bs':
                             payments_amount += float(c.quantitybs)
+                        payments_amount_usd += float(c.quantity)
 
                 movements = CashMovement.objects.filter(
                     sale_scope,
@@ -597,23 +624,21 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                     method_pay_id=idMethodPay,
                     status=1,
                 )
+                cash_in_usd = 0.0
+                cash_out_usd = 0.0
                 for mov in movements:
                     quantity += 1
+                    amount_dl = float(mov.amount_dl)  # ya es el equivalente histórico correcto
                     if mov.tipo == 'INGRESO':
-                        if type_total == '$': cash_in += float(mov.amount_dl)
-                        elif type_total == 'Bs': cash_in += float(mov.amount_bs)
+                        cash_in += amount_dl if type_total == '$' else float(mov.amount_bs)
+                        cash_in_usd += amount_dl
                     elif mov.tipo == 'EGRESO':
-                        if type_total == '$': cash_out += float(mov.amount_dl)
-                        elif type_total == 'Bs': cash_out += float(mov.amount_bs)
+                        cash_out += amount_dl if type_total == '$' else float(mov.amount_bs)
+                        cash_out_usd += amount_dl
 
-                net_final = (sales_amount + payments_amount + cash_in) - cash_out
-                net_final = round(net_final, 2)
-
-                if type_total == '$':
-                    grand_total_usd += net_final
-                elif type_total == 'Bs':
-                    if float(exchange_rate) > 0:
-                        grand_total_usd += round(net_final / float(exchange_rate), 2)
+                net_final = round((sales_amount + payments_amount + cash_in) - cash_out, 2)
+                net_final_usd = round((sales_amount_usd + payments_amount_usd + cash_in_usd) - cash_out_usd, 2)
+                grand_total_usd += net_final_usd
 
                 data.append({
                     'id': idMethodPay,
@@ -632,10 +657,12 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
 
         return data, round(grand_total_usd, 2)
 
-    def getByTypeSales(self, start, end, exchange_rate, sale_scope, credit_scope):
+    def getByTypeSales(self, start, end, sale_scope, credit_scope):
+        """Igual razonamiento que getByPayMethod: cada venta en Bs se convierte
+        a $ con SU PROPIA tasa (Sale.rate), no con la tasa de hoy."""
         data = {}
         cash = credit = payments = 0
-        acumulado_usd = acumulado_bs = totalCredit = totalPayments = 0.0
+        acumulado_usd = totalCredit = totalPayments = 0.0
 
         try:
             allPayments = (DetCredit.objects
@@ -646,17 +673,20 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
             for a in allSales:
                 if a.type_sale == 'Al Contado':
                     cash += 1
-                    if a.method_pay and a.received > 0:
-                        if str(a.method_pay.type_symbol).strip() == 'Bs': acumulado_bs += float(a.received)
-                        else: acumulado_usd += float(a.received)
-
-                    if a.method_pay1 and a.received1 > 0:
-                        if str(a.method_pay1.type_symbol).strip() == 'Bs': acumulado_bs += float(a.received1)
-                        else: acumulado_usd += float(a.received1)
-
-                    if a.method_pay2 and a.received2 > 0:
-                        if str(a.method_pay2.type_symbol).strip() == 'Bs': acumulado_bs += float(a.received2)
-                        else: acumulado_usd += float(a.received2)
+                    sale_rate = float(a.rate) if a.rate else 0.0
+                    for received, method in (
+                        (a.received, a.method_pay),
+                        (a.received1, a.method_pay1),
+                        (a.received2, a.method_pay2),
+                    ):
+                        if not method or received <= 0:
+                            continue
+                        amount = float(received)
+                        if str(method.type_symbol).strip() == 'Bs':
+                            if sale_rate > 0:
+                                acumulado_usd += amount / sale_rate
+                        else:
+                            acumulado_usd += amount
 
                 elif a.type_sale == 'Crédito':
                     credit += 1
@@ -666,11 +696,9 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                 payments += 1
                 totalPayments += float(a.quantity)
 
-            totalCash = acumulado_usd + round(acumulado_bs / float(exchange_rate), 2) if exchange_rate else acumulado_usd
-
             data = {
                 'cash': cash, 'credit': credit, 'payments': payments,
-                'totalCash': round(totalCash, 2),
+                'totalCash': round(acumulado_usd, 2),
                 'totalCredit': round(totalCredit, 2),
                 'totalPayments': round(totalPayments, 2),
             }
@@ -721,7 +749,13 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
             logger.exception('Error generando payments report')
         return data
 
-    def getCashMovements(self, start, end, exchange_rate, sale_scope):
+    def getCashMovements(self, start, end, sale_scope):
+        """
+        amount_dl ya es el equivalente en $ congelado con la tasa del día en
+        que se registró el movimiento (ver _cash_movement): sumarlo directo
+        es correcto para cualquier rango de fechas, sin volver a convertir
+        nada con la tasa de hoy.
+        """
         data = []
         try:
             allMovements = (CashMovement.objects
@@ -729,27 +763,18 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                              .select_related('method_pay', 'user')
                              .order_by('-date_time'))
 
-            total_ingresos = 0
-            total_egresos = 0
-            total_ingresos_dl = 0
-            total_egresos_dl = 0
+            total_ingresos_usd = 0.0
+            total_egresos_usd = 0.0
 
             for m in allMovements:
                 amount_bs = float(m.amount_bs)
                 amount_dl = float(m.amount_dl)
+                amount = amount_bs if m.method_pay.type_symbol == 'Bs' else amount_dl
 
-                if m.method_pay.type_symbol == 'Bs':
-                    amount = amount_bs
-                    if m.tipo == 'INGRESO':
-                        total_ingresos += amount
-                    else:
-                        total_egresos += amount
+                if m.tipo == 'INGRESO':
+                    total_ingresos_usd += amount_dl
                 else:
-                    amount = amount_dl
-                    if m.tipo == 'INGRESO':
-                        total_ingresos_dl += amount
-                    else:
-                        total_egresos_dl += amount
+                    total_egresos_usd += amount_dl
 
                 hora_local = timezone.localtime(m.date_time)
                 data.append({
@@ -762,20 +787,9 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                     'symbol': m.method_pay.type_symbol,
                 })
 
-            if float(exchange_rate) > 0:
-                ingresos_convertidos_bs = total_ingresos / float(exchange_rate)
-                egresos_convertidos_bs = total_egresos / float(exchange_rate)
-            else:
-                ingresos_convertidos_bs = 0.0
-                egresos_convertidos_bs = 0.0
-
-            gran_total_ingresos_usd = total_ingresos_dl + ingresos_convertidos_bs
-            gran_total_egresos_usd = total_egresos_dl + egresos_convertidos_bs
-            total_neto_global_usd = gran_total_ingresos_usd - gran_total_egresos_usd
-
             return {
                 'movements': data,
-                'total_mov_caja': round(total_neto_global_usd, 2),
+                'total_mov_caja': round(total_ingresos_usd - total_egresos_usd, 2),
             }
 
         except Exception:
@@ -838,20 +852,23 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
             movements = {'movements': [], 'total_mov_caja': 0}
             grand_total = 0
 
-            dolar = Dolar.objects.get(pk=1)
-            dl = float(dolar.dolar)
-
             start = self.kwargs['start']
             end = self.kwargs['end']
             sale_scope, credit_scope, detsale_scope = self._scope(request)
 
+            # Los totales en $ de un rango de varios días NO usan "la tasa de
+            # hoy": cada venta/movimiento ya tiene congelada la tasa del día
+            # en que se registró (Sale.rate, CashMovement.amount_dl), y cada
+            # método de abajo convierte con esa tasa histórica, no con una
+            # global. Así el reporte de una semana da el monto exacto aunque
+            # la tasa haya cambiado día a día.
             if self.kwargs['type'] == 1:
                 template = get_template('sale/reportSales.html')
-                payMethod, grand_total = self.getByPayMethod(start, end, sale_scope, credit_scope, exchange_rate=dl)
-                typeSales = self.getByTypeSales(start, end, dl, sale_scope, credit_scope)
+                payMethod, grand_total = self.getByPayMethod(start, end, sale_scope, credit_scope)
+                typeSales = self.getByTypeSales(start, end, sale_scope, credit_scope)
                 discountSales = self.getDiscountSales(start, end, sale_scope)
                 payments = self.getPayments(start, end, credit_scope)
-                movements = self.getCashMovements(start, end, dl, sale_scope)
+                movements = self.getCashMovements(start, end, sale_scope)
             elif self.kwargs['type'] == 2:
                 template = get_template('sale/reportProducts.html')
                 byProducts = self.getByProducts(start, end, detsale_scope)

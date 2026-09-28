@@ -53,6 +53,14 @@ def to_int(raw, label):
 
 
 def to_decimal(raw, label, min_value=Decimal('0'), places=2):
+    # 'raw' puede venir de request.POST (siempre string) o de un JSON ya
+    # parseado (ej. el carrito armado en JS: json.loads da int/float cuando
+    # el número no llevaba comillas). Sin este cast:
+    # - un entero (25) rompía con AttributeError ('int' no tiene .strip()).
+    # - un cero (0) se colaba como valor "vacío" (0 or '' -> ''), reportando
+    #   "no es un número válido" en vez de aceptar el 0 real.
+    if isinstance(raw, (int, float, Decimal)):
+        raw = str(raw)
     raw = clean(raw)
     if ',' in raw:
         raise ActionError(f'{label}: use punto (.) como separador decimal, no coma (,).')

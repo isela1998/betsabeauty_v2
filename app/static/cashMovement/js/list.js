@@ -1,6 +1,5 @@
 var tableCashMovement;
 var tbCashMovement;
-var sede_id = 0;
 
 function getData(start, end) {
   tableCashMovement = $('#data').DataTable({
@@ -19,7 +18,6 @@ function getData(start, end) {
       url: window.location.pathname,
       type: 'POST',
       data: {
-        sede: '',
         action: 'searchdata',
         start: start,
         end: end,
@@ -134,7 +132,9 @@ $(function () {
         parameters,
         function () {
           alertSweetSuccess('Listado de movimientos de caja actualizado');
-          setTimeout(tableCashMovement.ajax.reload(), 5000);
+          setTimeout(function () {
+            tableCashMovement.ajax.reload();
+          }, 1200);
         }
       );
     });

@@ -1,7 +1,12 @@
 var tableSale;
 var tbCredit;
-var sede = localStorage.getItem('sede');
-var sede_id = 0;
+
+// Escapa texto antes de insertarlo como HTML: sin esto, un nombre de
+// cliente como <img src=x onerror=...> se ejecutaba en el navegador de
+// cualquiera que abriera este listado (XSS almacenado).
+function escapeHtml(value) {
+  return $('<div>').text(value == null ? '' : value).html();
+}
 
 function getData(start, end, all, include) {
   tableSale = $('#data').DataTable({
@@ -20,7 +25,6 @@ function getData(start, end, all, include) {
       url: window.location.pathname,
       type: 'POST',
       data: {
-        sede: '',
         action: 'searchdata',
         start: start,
         end: end,
@@ -52,7 +56,7 @@ function getData(start, end, all, include) {
       {
         targets: [-4],
         render: function (data, type, row) {
-          let client = `<i>${data.names} (${data.ci}) ${data.contact}</i>`;
+          let client = `<i>${escapeHtml(data.names)} (${escapeHtml(data.ci)}) ${escapeHtml(data.contact)}</i>`;
           return client;
         },
       },
@@ -104,7 +108,6 @@ function getData2(id) {
       url: window.location.pathname,
       type: 'POST',
       data: {
-        sede: '',
         action: 'searchdata2',
         id: id,
       },
@@ -249,8 +252,10 @@ $(function () {
         parameters,
         function () {
           alertSweetSuccess('Listado de abonos actualizado');
-          setTimeout(tableSale.ajax.reload(), 5000);
-          setTimeout(tbCredit.ajax.reload(), 5000);
+          setTimeout(function () {
+            tableSale.ajax.reload();
+            tbCredit.ajax.reload();
+          }, 1200);
         }
       );
   });
@@ -289,7 +294,9 @@ $(function () {
         parameters,
         function () {
           alertSweetSuccess('Listado de créditos actualizado');
-          setTimeout(tableSale.ajax.reload(), 5000);
+          setTimeout(function () {
+            tableSale.ajax.reload();
+          }, 1200);
         }
       );
     });
@@ -373,13 +380,12 @@ $(function () {
       if (checkPayAll) {
           parameters.set('checkPayAll', checkPayAll.checked ? 1 : 0);
       }
-      for (let [key, value] of parameters.entries()) {
-        console.log(key, value);
-      }
       submit_with_ajax_with_error(window.location.pathname, parameters, function () {
         $('#modalPayment').modal('hide');
         alertSweetSuccess('Abono registrado');
-        setTimeout(tableSale.ajax.reload(), 5000);
+        setTimeout(function () {
+          tableSale.ajax.reload();
+        }, 1200);
         btnSubmit.prop('disabled', false).text('Registrar Venta');
       },
       function (error) {

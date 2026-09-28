@@ -49,7 +49,7 @@ class UserForm(ModelForm):
                 }
             ),
         }
-        exclude = ['groups', 'user_permissions','last_login', 'date_joined','is_superuser', 'is_staff', 'is_active']
+        exclude = ['groups', 'user_permissions', 'last_login', 'date_joined', 'is_superuser', 'is_staff', 'is_active', 'sede', 'sedes']
 
     def save(self, commit=True):
         data = {}

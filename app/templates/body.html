@@ -34,15 +34,15 @@
     {% block javascript %}
 
     {% endblock %}
+{% if messages %}
 <script>
-'{% if messages %}'
     var html = '<p>';
-    '{% for msg in messages %}'
-        html += '{{ msg }}<br>';
-    '{% endfor  %}'
+    {% for msg in messages %}
+    html += '{{ msg }}<br>';
+    {% endfor %}
     html += '</p>';
     alertSweetError(html);
-'{% endif %}'
 </script>
+{% endif %}
 </body>
 {% endblock %}

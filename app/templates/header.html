@@ -6,6 +6,22 @@
             <a class="nav-link" id="pushmenu" onclick="display_logo()" data-widget="pushmenu" href="#" role="button"><i
                     id="icon-expand" class="fas fa-bars text-white" style="font-size: 20px!important;"></i></a>
         </li>
+        {% if mostrar_selector_sede %}
+        <li class="nav-item dropdown" style="margin: 5px;">
+            <select id="selector-sede-activa" class="form-control form-control-sm" style="width: auto; display: inline-block;">
+                {% if request.user.is_superuser %}
+                <option value="" {% if not sede_activa_id %}selected{% endif %}>Todas las sedes</option>
+                {% endif %}
+                {% for sede in sedes_disponibles %}
+                <option value="{{ sede.id }}" {% if sede.id == sede_activa_id %}selected{% endif %}>{{ sede.name }}</option>
+                {% endfor %}
+            </select>
+        </li>
+        {% elif sede_activa_nombre %}
+        <li class="nav-item" style="margin: 5px;">
+            <small class="text-white"><i class="fas fa-store mr-1"></i>{{ sede_activa_nombre }}</small>
+        </li>
+        {% endif %}
         {% if dl %}
         <li class="nav-item dropdown" style="margin: 5px;">
             <small class="text-m2 text-white">Tasa ($): {{ dl.dolar1|floatformat:2 }} bs</small>
@@ -15,10 +31,10 @@
 
     <ul class="navbar-nav ml-auto">
         <li class="nav-item dropdown" id="calendar-notifications" style="margin: 5px;">
-            <a class="nav-link" data-toggle="dropdown" href="#" aria-expanded="false">
+            {% comment %} <a class="nav-link" data-toggle="dropdown" href="#" aria-expanded="false">
                 <i class="far fa-bell text-white" style="font-size: 1.3em;"></i>
                 <span class="badge badge-warning navbar-badge">{{ q_events }}</span>
-            </a>
+            </a> {% endcomment %}
             <div class="dropdown-menu dropdown-menu-right" style="left: inherit; right: 0px;">
                 {% for i in events %}
                 <a href="{% url 'crud:events' %}" class="dropdown-item">
@@ -29,11 +45,40 @@
                 {% endfor %}
                 <a href="{% url 'crud:events' %}" class="dropdown-item dropdown-footer bg-secondary">Ir al
                     Calendario</a>
+            </div>
         </li>
         <li class="nav-item" id="user-info" style="margin-top: 5px; padding-left: 0px!important;">
             <a class="nav-link text-white pointer-1" href="#">
-                {{ request.user|upper }} <i class="fas fa-user text-white" aria-hidden="true"></i>
+                <i class="fas fa-user text-white" aria-hidden="true"></i> {{ request.user|upper }} 
             </a>
         </li>
     </ul>
 </nav>
+
+<script>
+$(function () {
+    $('#selector-sede-activa').on('change', function () {
+        var sedeId = $(this).val();
+        var parameters = new FormData();
+        parameters.append('sede', sedeId);
+        $.ajax({
+            url: "{% url 'crud:switch_active_sede' %}",
+            type: 'POST',
+            data: parameters,
+            dataType: 'json',
+            processData: false,
+            contentType: false,
+        })
+        .done(function (data) {
+            if (!data.hasOwnProperty('error')) {
+                window.location.reload();
+            } else {
+                alert(data.error);
+            }
+        })
+        .fail(function (jqXHR, textStatus, errorThrown) {
+            alert(textStatus + ': ' + errorThrown);
+        });
+    });
+});
+</script>

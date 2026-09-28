@@ -33,11 +33,12 @@ function getData() {
       { data: 'date_joined' },
       { data: 'full_name' },
       { data: 'username' },
+      { data: 'sede' }, // NUEVO
       { data: 'id' },
     ],
     columnDefs: [
       {
-        targets: [-5],
+        targets: [-6],
         class: 'text-center',
         render: function (data, type, row) {
           let group = '';
@@ -48,15 +49,25 @@ function getData() {
         },
       },
       {
-        targets: [-4],
+        targets: [-5],
         class: 'text-center',
+      },
+      {
+        targets: [-3],
+        class: 'text-center',
+        render: function (data, type, row) {
+          let username = `<span class="badge bg-info fill-available badge-info">${data}</span>`;
+          return username;
+        },
       },
       {
         targets: [-2],
         class: 'text-center',
         render: function (data, type, row) {
-          let username = `<span class="badge bg-info fill-available badge-info">${data}</span>`;
-          return username;
+          if (!data) {
+            return '<span class="badge bg-secondary">Todas (superusuario)</span>';
+          }
+          return `<span class="badge bg-primary fill-available">${data.name}</span>`;
         },
       },
       {
@@ -103,6 +114,7 @@ $(function () {
       $('input[name="action"]').val('edit');
       $('input[name="id"]').val(data.id);
       $('select[name="group"]').val(data.groups[0].id);
+      $('select[name="sede"]').val(data.sede ? data.sede.id : '');
       $('input[name="first_name"]').val(data.first_name);
       $('input[name="last_name"]').val(data.last_name);
       $('input[name="username"]').val(data.username);

@@ -1,10 +1,7 @@
-from django.contrib.auth import login, logout
-from django.contrib.auth.forms import AuthenticationForm
-from django.contrib.auth.views import LoginView, LogoutView
-from django.http import HttpResponseRedirect
+from django.contrib.auth import logout
+from django.contrib.auth.views import LoginView
 from django.shortcuts import redirect
-from django.urls import reverse_lazy
-from django.views.generic import FormView, RedirectView
+from django.views.generic import RedirectView
 import config.settings as setting
 from mf.crud.functions import *
 
@@ -16,28 +13,28 @@ class LoginFormView(LoginView):
             return redirect(setting.LOGIN_REDIRECT_URL)
         return super().dispatch(request, *args, **kwargs)
 
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        user = form.get_user()
+
+        if not user.is_superuser and not user.sede_id and not user.sedes.exists():
+            logout(self.request)
+            form.add_error(None, 'Su usuario no tiene ninguna sede asignada. Contacte al administrador.')
+            return self.form_invalid(form)
+
+        self.request.session['sede_id'] = self._resolver_sede_activa(user)
+        return response
+
+    @staticmethod
+    def _resolver_sede_activa(user):
+        if user.sede_id:
+            return user.sede_id
+        primera_sede = user.sedes.first()
+        return primera_sede.id if primera_sede else None
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['data'] = getCompanyData()
-        return context
-
-class LoginFormView2(FormView):
-    form_class = AuthenticationForm
-    template_name = 'login.html'
-    success_url = reverse_lazy(setting.LOGIN_REDIRECT_URL)
-
-    def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated:
-            return HttpResponseRedirect(self.success_url)
-        return super().dispatch(request, *args, **kwargs)
-
-    def form_valid(self, form):
-        login(self.request, form.get_user())
-        return HttpResponseRedirect(self.success_url)
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['title'] = 'Iniciar Sesión'
         return context
 
 class LogoutRedirectView(RedirectView):

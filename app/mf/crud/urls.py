@@ -14,12 +14,14 @@ from mf.crud.views.credit.views import *
 from mf.crud.views.debt.views import *
 from mf.crud.views.budget.views import *
 from mf.crud.views.cashMovement.views import *
+from mf.crud.views_sede_switch import switch_active_sede
 
 app_name = 'crud'
 
 urlpatterns = [
     # Dashboard
     path('inicio/', DashboardView.as_view(), name='dashboard'),
+    path('sede/switch/', switch_active_sede, name='switch_active_sede'),
     # Company Info
     path('informacion/', CompanyInfoView.as_view(), name='companyinfo'),
     # Calendar

@@ -1,72 +1,55 @@
-/* CSS for width in Box */
+/* =========================================================
+   1. VARIABLES DE MARCA
+   ========================================================= */
 
-.div-logo-company-info {
-    width: 250px;
-    height: 250px;
+:root {
+    --bb-sidebar: #292526;
+    --bb-sidebar-secondary: #332f2e;
+
+    --bb-brown: #7A625B;
+    --bb-brown-dark: #604A44;
+
+    --bb-cream: #E9DEDA;
+    --bb-beige: #E8DFD2;
+
+    --bb-pink: #D8B7B5;
+    --bb-pink-light: #EAD3D1;
+
+    --bb-gold: #CDA06F;
+
+    --bb-text: #F5F2F0;
+    --bb-text-dark: #332D2B;
+    --bb-text-secondary: #BDB5B1;
+
+    --bb-divider: rgba(255, 255, 255, 0.09);
 }
 
-.highcharts-figure,
-.highcharts-data-table table {
-    min-width: 310px;
-    max-width: 1200px;
-    margin: 1em auto;
-}
 
-#container {
-    height: 400px;
-}
+/* =========================================================
+   2. UTILIDADES GENERALES
+   ========================================================= */
 
-.highcharts-data-table table {
-    font-family: Verdana, sans-serif;
-    border-collapse: collapse;
-    border: 1px solid #EBEBEB;
-    margin: 10px auto;
-    text-align: center;
-    width: 100%;
-    max-width: 500px;
-}
-
-.highcharts-data-table caption {
-    padding: 1em 0;
-    font-size: 1.2em;
-    color: #555;
-}
-
-.highcharts-data-table th {
-    font-weight: 600;
-    padding: 0.5em;
-}
-
-.highcharts-data-table td,
-.highcharts-data-table th,
-.highcharts-data-table caption {
-    padding: 0.5em;
-}
-
-.highcharts-data-table thead tr,
-.highcharts-data-table tr:nth-child(even) {
-    background: #f8f8f8;
-}
-
-.highcharts-data-table tr:hover {
-    background: #f1f7ff;
-}
-
+/* Tamaños de texto */
 
 .em-25 {
     font-size: 1.5em;
 }
 
-.wdpx-150 {
-    width: 150px !important;
+.em-15 {
+    font-size: 1.1em;
 }
 
-.textdark {
-    color: black !important;
+.em-11,
+.em-12 {
+    font-size: 1.1em;
+}
+
+.font-15 {
+    font-size: 1rem !important;
 }
 
 .text-9rem {
-    font-size: .9rem !important;
+    font-size: 0.9rem !important;
 }
 
 .larger {
@@ -75,94 +58,56 @@
     letter-spacing: 1.2px;
 }
 
-.text-hide {
-    display: none;
+.textdark {
+    color: black !important;
 }
 
+.text-m {
+    color: rgba(255, 255, 255, 0.75);
+    font-family: 'Source Sans Pro';
+    font-size: 1.1em;
+}
+
+.text-m2 {
+    font-family: 'Source Sans Pro';
+    font-size: 1.3em;
+    font-weight: 400;
+    letter-spacing: 1px;
+}
+
+i.larger {
+    font-size: 1.1em !important;
+}
+
+
+/* Visibilidad */
+
+.text-hide,
 .img-hide {
     display: none;
 }
 
-.inner h3 {
-    font-size: x-large !important;
-}
 
-.small-box {
-    background-color: #17a2b8 !important;
-}
+/* Dimensiones */
 
-.small-box-footer {
-    background-color: #127382 !important;
-}
-
-.main-header {
-    background-color: #343a40 !important;
-}
-
-.main-sidebar {
-    background-color: #343a40 !important;
-}
-
-.card-header {
-    background-color: #127382 !important;
-}
-
-.btn {
-    color: black !important;
-}
-
-.btn:hover {
-    color: white !important;
-}
-
-#img-sidebar-collapsed {
-    margin-top: 4px;
-}
-
-#user-info {
-    font-size: medium !important;
-}
-
-.form-control-sede {
-    font-size: medium !important;
-}
-
-.medium {
-    font-size: medium !important;
-}
-
-/* select{
-    font-size: larger!important;
-} */
-
-.btnAddClient {
-    margin-top: 1px;
-}
-
-.em-15 {
-    font-size: 1.1em;
-}
-
-.em-11 {
-    font-size: 1.1em;
-}
-
-.em-12 {
-    font-size: 1.1em;
-}
-
-td.tdLarger {
-    font-size: 1.1em;
-}
-
-
-#select2-searchClient-container {
-    font-size: 1.1em !important;
+.wdpx-150 {
+    width: 150px !important;
 }
 
 .height-auto {
     height: auto;
 }
+
+.rem-3 {
+    width: 3rem;
+}
+
+.fill-available {
+    width: -webkit-fill-available !important;
+}
+
+
+/* Anchos porcentuales */
 
 div.wd-4 {
     width: 4% !important;
@@ -208,6 +153,7 @@ div.wd-34 {
     width: 34% !important;
 }
 
+/* Se conserva el valor original: 34% */
 div.wd-35 {
     width: 34% !important;
 }
@@ -264,31 +210,628 @@ div.wd-100 {
     width: 100% !important;
 }
 
+
+/* Alineación */
+
 div.d-align {
     display: flex;
     align-items: center;
 }
 
-a.btn-smp {
-    padding: .17rem .3rem;
-    font-size: .900rem;
-    line-height: 1.5;
-    border-radius: .2rem;
+.div-btn-date {
+    display: flex;
+    justify-content: flex-end;
 }
+
+
+/* Cursores */
+
+.pointer-1 {
+    cursor: default;
+}
+
+.pointer-2,
+span.pdtSale:hover {
+    cursor: pointer;
+}
+
+
+/* Padding y márgenes */
+
+.pd-0 {
+    padding: 0 !important;
+}
+
+.pd-40 {
+    padding: 0.40em 0 0 0 !important;
+}
+
+.p-2 {
+    padding: 0.5rem !important;
+    padding-bottom: 0 !important;
+    margin-bottom: 0.1rem !important;
+}
+
+.margin-bottom-05 {
+    margin-bottom: 0.5rem;
+}
+
+
+/* Otros */
+
+.box-shadow {
+    box-shadow: 3px 3px 5px 3px #999;
+}
+
+.capitalize {
+    text-transform: capitalize !important;
+}
+
+.badge {
+    font-size: 14px !important;
+}
+
+
+/* =========================================================
+   3. LOGIN
+   ========================================================= */
+
+.login-page,
+.register-page {
+    background-image: url('../../static/img/back4.png') !important;
+    background-size: cover;
+    background-repeat: no-repeat;
+    background-position-y: bottom;
+    align-items: baseline!important;
+}
+
+.login-container-wrapper {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 15px;
+    margin-left: 5%;
+}
+
+.login-box {
+    width: 100%;
+    max-width: 420px;
+}
+
+.login-card-body .form-control:focus {
+    border-color: #d4a373;
+    box-shadow: none;
+}
+
+.text-brown {
+    color: var(--bb-brown-dark);
+    letter-spacing: 0.5px;
+}
+
+
+/* =========================================================
+   4. DASHBOARD
+   ========================================================= */
+
+/* ---------- Cajas principales ---------- */
+
+.small-box {
+    background-color: var(--bb-cream) !important;
+    color: var(--bb-text-dark) !important;
+    border-radius: 3px;
+    box-shadow: 0 2px 6px rgba(60, 45, 40, 0.15);
+    overflow: hidden;
+}
+
+.small-box h3,
+.small-box p {
+    color: var(--bb-text-dark) !important;
+}
+
+.small-box .icon {
+    color: #B89588 !important;
+}
+
+
+/* Variantes sutiles de las cajas del dashboard */
+
+.small-box.box-fecha {
+    background-color: var(--bb-cream) !important;
+}
+
+.small-box.box-dolar {
+    background-color: var(--bb-beige) !important;
+}
+
+.small-box.box-productos {
+    background-color: #DCE3DC !important;
+}
+
+.small-box.box-facturar {
+    background-color: #E2DDE5 !important;
+}
+
+
+/* Footer de las cajas */
+
+.small-box-footer {
+    background-color: var(--bb-brown) !important;
+    color: #FFFFFF !important;
+    font-size: 13px;
+    transition: background-color 0.2s ease;
+}
+
+.small-box-footer:hover {
+    background-color: var(--bb-brown-dark) !important;
+    color: #FFFFFF !important;
+}
+
+
+/* ---------- Cards ---------- */
+
+.card-header {
+    background-color: var(--bb-brown) !important;
+    color: #FFFFFF !important;
+    border-bottom: 0 !important;
+}
+
+.card-header h3,
+.card-header h4,
+.card-header .card-title {
+    color: #FFFFFF !important;
+}
+
+.card-header i {
+    color: #E6C59F;
+}
+
+.card-body {
+    padding: 16px 18px !important;
+}
+
+.card-body-requested {
+    padding: 0 !important;
+}
+
+.card-footer {
+    border-top: 1px solid #dee2e6;
+}
+
+.card-header-graph {
+    color: #fff;
+}
+
+
+/* Dashboard */
+
+.inner h3 {
+    font-size: x-large !important;
+}
+
+#data {
+    margin-top: 0 !important;
+}
+
+#container {
+    height: 400px;
+}
+
+
+/* =========================================================
+   5. HEADER Y NAVEGACIÓN
+   ========================================================= */
+
+.main-header {
+    background-color: #303438 !important;
+}
+
+.main-header .nav-link {
+    color: #F5F2F0 !important;
+}
+
+.main-header .fa-bell {
+    color: var(--bb-pink) !important;
+}
+
+.btn-outline-info {
+    color: var(--bb-beige);
+    border-color: var(--bb-brown)!important;
+}
+
+.btn-outline-info:hover {
+    background-color: var(--bb-beige);
+    border-color: var(--bb-brown-dark)!important;
+    color: var(--bb-text-dark)!important;
+}
+
+.text-primary {
+    color: var(--bb-brown)!important;
+}
+
+
+/* Navegación general */
+
+.nav-pills .nav-link {
+    color: black;
+    text-decoration: none;
+}
+
+.nav-icon {
+    font-size: 22px !important;
+}
+
+.nav-link:hover .nav-icon,
+.nav-link:hover .p-nav {
+    color: var(--bb-brown) !important;
+}
+
+
+/* Sidebar base */
+
+.main-sidebar::before {
+    transition: margin-left 0.3s ease-in-out, width 0.3s ease-in-out !important;
+    width: 260px !important;
+}
+
+[class*=sidebar-dark-] .sidebar a {
+    color: #FFFFFF;
+}
+
+[class*=sidebar-dark-] .nav-header {
+    color: #FFFFFF;
+}
+
+
+/* Logo */
+
+.img-logo {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 0 0 0 0;
+}
+
+#img-sidebar-collapsed {
+    margin-top: 4px;
+}
+
+
+/* Separadores */
+
+.hr_division {
+    width: 90%;
+    background-color: #FFFFFF;
+}
+
+
+/* =========================================================
+   6. FORMULARIOS Y CONTROLES
+   ========================================================= */
+
+.form-control-sede {
+    height: 35px;
+    margin-top: 5px;
+    font-size: medium !important;
+    font-family: 'Source Sans Pro';
+}
+
+.medium {
+    font-size: medium !important;
+}
+
+#user-info {
+    font-size: medium !important;
+}
+
+#select2-searchClient-container {
+    font-size: 1.1em !important;
+    background-color: #fff;
+    border-radius: 5px;
+}
+
+#select2-searchClient {
+    font-size: medium !important;
+}
+
+
+/* Botones */
+
+.btn {
+    color: black !important;
+}
+
+a.btn-smp {
+    padding: 0.17rem 0.3rem;
+    font-size: 0.900rem;
+    line-height: 1.5;
+    border-radius: 0.2rem;
+}
+
+.btnAddClient {
+    margin-top: 1px;
+}
+
+.btn-date {
+    margin: 5px;
+    background-color: var(--bb-pink-light);
+    color: var(--bb-text-dark) !important;
+}
+
+
+/* Select / títulos */
 
 .title-h4 {
-    background-color: #b6e1ef !important;
+    background-color: var(--bb-pink-light) !important;
 }
 
-/* Style for data-title */
 
-[data-title]:hover:after {
+/* Deshabilitado */
+
+.disabled {
+    pointer-events: none;
+    background-color: #8E8581;
+}
+
+
+/* Campos numéricos */
+
+input[name=rate]::-webkit-outer-spin-button,
+input[name=rate]::-webkit-inner-spin-button,
+input[name=dollars]::-webkit-outer-spin-button,
+input[name=dollars]::-webkit-inner-spin-button,
+input[name=salary]::-webkit-outer-spin-button,
+input[name=salary]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+input[name=rate],
+input[name=dollars],
+input[name=salary] {
+    -moz-appearance: textfield;
+}
+
+
+/* =========================================================
+   7. TABLAS Y DATATABLES
+   ========================================================= */
+
+div.dataTables_length {
+    display: none !important;
+}
+
+.myCustomClass .dataTables_filter {
+    display: flex;
+}
+
+
+/* Tabla */
+
+.table-bordered {
+    border: 0 !important;
+}
+
+.table-bordered > thead > tr > th {
+    border: 0 !important;
+    border-bottom: solid 1px #343a40 !important;
+}
+
+.table-bordered > tbody > tr > td {
+    border: 0 !important;
+    border-bottom: 1px solid #cccccc !important;
+}
+
+table.table-bordered.dataTable tbody td {
+    border-bottom-width: 1px !important;
+}
+
+.table-md th,
+.table-md td {
+    padding: 0.55rem;
+    font-size: 14px;
+}
+
+
+/* =========================================================
+   8. HIGHCHARTS
+   ========================================================= */
+
+.highcharts-figure,
+.highcharts-data-table table {
+    min-width: 310px;
+    max-width: 1200px;
+    margin: 1em auto;
+}
+
+.highcharts-data-table table {
+    font-family: Verdana, sans-serif;
+    border-collapse: collapse;
+    border: 1px solid #EBEBEB;
+    margin: 10px auto;
+    text-align: center;
+    width: 100%;
+    max-width: 500px;
+}
+
+.highcharts-data-table caption {
+    padding: 1em 0;
+    font-size: 1.2em;
+    color: #555;
+}
+
+.highcharts-data-table th {
+    font-weight: 600;
+}
+
+.highcharts-data-table td,
+.highcharts-data-table th,
+.highcharts-data-table caption {
+    padding: 0.5em;
+}
+
+.highcharts-data-table thead tr,
+.highcharts-data-table tr:nth-child(even) {
+    background: #f8f8f8;
+}
+
+.highcharts-data-table tr:hover {
+    background: #F5EFEC;
+}
+
+
+/* =========================================================
+   9. CALENDARIO
+   ========================================================= */
+
+.fc-toolbar {
+    text-transform: capitalize;
+    background-color: var(--bb-brown);
+    color: whitesmoke;
+}
+
+.fc-head-container {
+    background-color: var(--bb-cream);
+}
+
+
+/* =========================================================
+   10. DETALLES / VENTAS / CRÉDITOS
+   ========================================================= */
+
+.d_details {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    margin: 20px 15%;
+}
+
+.span_details {
+    margin: 1.5%;
+    background-color: #D8CECA;
+    padding: 7px;
+    font-size: 1em;
+}
+
+td.td_details {
+    background-color: #D8CECA;
+    font-size: 1em;
+}
+
+th.th_details {
+    background-color: var(--bb-pink-light);
+    width: 100%;
+    font-size: 1em;
+}
+
+th.th_type_sales {
+    background-color: var(--bb-brown);
+}
+
+th.larger {
+    font-size: 1.1em;
+}
+
+.a-creditNote {
+    font-size: 15px;
+}
+
+
+/* =========================================================
+   11. ELEMENTOS ESPECÍFICOS
+   ========================================================= */
+
+.div-logo-company-info {
+    width: 250px;
+    height: 250px;
+}
+
+.ico-img {
+    width: 25px;
+    margin-bottom: 5px;
+}
+
+.img-capture {
+    width: 30px;
+}
+
+.fas-dl {
+    font-size: 19px;
+    color: rgb(55, 207, 55);
+}
+
+.dropdownDollar {
+    display: none;
+}
+
+div.addAll {
+    padding: 10px;
+    background-color: #EEE7E4;
+    border-radius: 25px;
+}
+
+#span_change {
+    font-weight: 600;
+    letter-spacing: 1px;
+}
+
+
+/* Colores auxiliares */
+
+.var(--bb-brown) {
+    background: var(--bb-brown);
+}
+
+.bg-gray {
+    color: black !important;
+    background-color: #D8D0CC !important;
+}
+
+.badge-info {
+    background-color: var(--bb-pink-light) !important;
+    color: black !important;
+}
+
+.color1 {
+    background-color: #B86B6B !important;
+}
+
+.color2 {
+    background-color: #718B6B !important;
+}
+
+
+/* Elementos ocultos */
+
+#box,
+#box1,
+#box2,
+#box3,
+#box4,
+#box5,
+#box6,
+#box7,
+#box8 {
+    display: none;
+}
+
+
+/* =========================================================
+   12. TOOLTIPS DATA-TITLE
+   ========================================================= */
+
+[data-title] {
+    position: relative;
+}
+
+[data-title]:hover::after {
     opacity: 1;
     transition: all 0.1s ease 0.5s;
     visibility: visible;
 }
 
-[data-title]:after {
+[data-title]::after {
     content: attr(data-title);
     background-color: #333;
     color: #fff;
@@ -305,386 +848,78 @@ a.btn-smp {
     visibility: hidden;
 }
 
-[data-title] {
-    position: relative;
-}
 
-/*  */
-
-.font-15 {
-    font-size: .9rem !important;
-}
-
-.fill-available {
-    width: -webkit-fill-available !important;
-}
-
-.nav-icon {
-    font-size: 22px !important;
-}
-
-.rem-3 {
-    width: 3rem;
-}
-
-.font-15 {
-    font-size: 1rem !important;
-}
-
-.pointer-1 {
-    cursor: default;
-}
-
-.pointer-2 {
-    cursor: pointer;
-}
-
-.table-bordered {
-    border: 0 !important;
-}
-
-.table-bordered>thead>tr>th {
-    border: 0 !important;
-    border-bottom: solid 1px #343a40 !important;
-}
-
-table.table-bordered.dataTable tbody td {
-    border-bottom-width: 1px !important;
-}
-
-.table-bordered>tbody>tr>td {
-    border: 0 !important;
-    border-bottom: 1px solid #cccccc !important;
-}
-
-.table-md th,
-.table-md td {
-    padding: 0.55rem;
-    font-size: 14px;
-}
-
-.card-footer {
-    border-top: 1px solid #dee2e6;
-}
+/* =========================================================
+   13. OTROS ELEMENTOS
+   ========================================================= */
 
 td.details-control {
-    background: url('../lib/datatables-1.10.20/images/details_open.png') no-repeat center center;
+    background: url('../lib/datatables-1.10.20/images/details_open.png')
+        no-repeat center center;
     cursor: pointer;
 }
 
 tr.shown td.details-control {
-    background: url('../lib/datatables-1.10.20/images/details_close.png') no-repeat center center;
+    background: url('../lib/datatables-1.10.20/images/details_close.png')
+        no-repeat center center;
+}
+
+/* =========================================================
+   Betsa Beauty - Overrides Bootstrap INFO
+   ========================================================= */
+
+.btn-info,
+.bg-info {
+    background-color: var(--bb-brown) !important;
+}
+
+.btn-info {
+    border-color: var(--bb-brown) !important;
+    color: #FFFFFF !important;
+}
+
+.btn-info:hover,
+.btn-info:focus,
+.btn-info.focus,
+.btn-info:active,
+.btn-info.active {
+    background-color: var(--bb-brown-dark) !important;
+    border-color: var(--bb-brown-dark) !important;
+    color: #FFFFFF !important;
+}
+
+.btn-outline-info {
+    color: var(--bb-brown) !important;
+    background-color: transparent !important;
+    border-color: var(--bb-brown) !important;
+}
+
+.btn-outline-info:hover,
+.btn-outline-info:focus,
+.btn-outline-info.focus,
+.btn-outline-info:active,
+.btn-outline-info.active,
+.show > .btn-outline-info.dropdown-toggle {
+    color: var(--bb-text-dark) !important;
+    background-color: var(--bb-beige) !important;
+    border-color: var(--bb-brown-dark) !important;
+}
+
+.text-info {
+    color: var(--bb-brown) !important;
+}
+
+.border-info {
+    border-color: var(--bb-brown) !important;
 }
 
 
-/* Estilos para el LOGIN */
-
-.login-page,
-.register-page {
-    background-image: url('../../static/img/back4.png') !important;
-    background-size: cover;
-    background-repeat: no-repeat;
-    background-position-y: bottom;
-}
-
-h4.h4 {
-    color: #eef1f7;
-}
-
-div.dataTables_length {
-    display: none !important;
-}
-
-.img-logo-mf {
-    padding: 5px;
-}
-
-.card-body-requested {
-    padding: 0 !important;
-}
-
-.card-header-graph {
-    color: #fff;
-}
-
-.nav-pills .nav-link {
-    color: black;
-    text-decoration: none;
-}
-
-.box-shadow {
-    box-shadow: 3px 3px 5px 3px #999;
-}
-
-.form-control-sede {
-    height: 35px;
-    margin-top: 5px;
-    font-size: 15px;
-    font-family: 'Source Sans Pro';
-}
-
-.hr_division {
-    width: 90%;
-    background-color: #FFFFFF;
-}
-
-.myCustomClass .dataTables_filter {
-    display: flex;
-}
-
-i.larger {
-    font-size: 1.1em !important;
-}
-
-.fc-toolbar {
-    text-transform: capitalize;
-}
-
-.login-box {
-    width: 360px !important;
-}
-
-.capitalize {
-    text-transform: capitalize !important;
-}
-
-#data {
-    margin-top: 0px !important;
-}
-
-.fc-toolbar {
-    background-color: #0278ae;
-    color: whitesmoke;
-}
-
-.fc-head-container {
-    background-color: #8ad2ff;
-}
-
-#select2-searchClient-container {
-    background-color: #fff;
-    border-radius: 5px;
-}
-
-#select2-searchClient {
-    font-size: medium !important;
-}
-
-#box,
-#box1,
-#box2,
-#box3,
-#box4,
-#box5,
-#box6,
-#box7,
-#box8 {
-    display: none;
-}
-
-.ico-img {
-    width: 25px;
-    margin-bottom: 5px;
-}
-
-.text-m {
-    color: rgba(255, 255, 255, .75);
-    font-family: 'Source Sans Pro';
-    font-size: 1.1em;
-}
-
-.text-m2 {
-    font-family: 'Source Sans Pro';
-    font-size: 1.3em;
-    font-weight: 400;
-    letter-spacing: 1px;
-}
-
-.fas-dl {
-    font-size: 19px;
-    color: rgb(55, 207, 55);
-}
-
-.dropdownDollar {
-    display: none;
-}
-
-.img-capture {
-    width: 30px;
-}
-
-.d_details {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    margin: 20px 15%;
-}
-
-.span_details {
-    margin: 1.5%;
-    background-color: #c5c5c5;
-    padding: 7px;
-    font-size: 1em;
-}
-
-td.td_details {
-    background-color: #c5c5c5;
-    font-size: 1em;
-}
-
-th.th_details {
-    background-color: #99d4f6;
-    width: 100%;
-    font-size: 1em;
-}
-
-th.larger {
-    font-size: 1.1em;
-}
-
-.deepskyblue {
-    background: deepskyblue;
-}
-
-.pd-40 {
-    padding: .40em 0 0 0 !important;
-}
-
-.p-2 {
-    padding: .5rem !important;
-    padding-bottom: 0rem !important;
-    margin-bottom: .1rem !important;
-}
-
-.bg-gray {
-    color: black !important;
-    background-color: lightgray !important;
-}
-
-.main-sidebar::before {
-    transition: margin-left .3s ease-in-out, width .3s ease-in-out !important;
-    width: 260px !important;
-}
-
-.pd-0 {
-    padding: 0 !important;
-}
-
-.badge-info {
-    background-color: #bddbe0 !important;
-    color: black !important;
-}
-
-
-.margin-bottom-05 {
-    margin-bottom: 0.5rem;
-}
-
-th.th_type_sales {
-    background-color: #1a8bcc;
-}
-
-.div-btn-date {
-    display: flex;
-    justify-content: flex-end;
-}
-
-.btn-date {
-    margin: 5px;
-    background-color: #e3aee3;
-    color: #031f3a !important;
-}
-
-.disabled {
-    pointer-events: none;
-    background-color: darkgrey;
-}
-
-div.addAll {
-    padding: 10px;
-    background-color: #e5e5fb;
-    border-radius: 25px;
-}
-
-span.pdtSale:hover {
-    cursor: pointer;
-}
-
-#span_change {
-    font-weight: 600;
-    letter-spacing: 1px;
-}
-
-.badge {
-    font-size: 14px !important;
-}
-
-
-.color1{
-    background-color: #f70202!important;
-}
-
-.color2{
-    background-color: #3ba113!important;
-}
-
-div.wd-50px{
-    width: 50px!important;
-}
-
-.a-creditNote {
-    font-size: 15px;
-}
-
-.nav-link:hover .nav-icon {
-    color: #17a2b8 !important;
-}
-
-.nav-link:hover .p-nav {
-    color: #17a2b8 !important;
-}
-
-[class*=sidebar-dark-] .sidebar a {
-    color: #FFFFFF;
-}
-
-[class*=sidebar-dark-] .nav-header {
-    color: #FFFFFF;
-}
-
-input[name=rate]::-webkit-outer-spin-button,
-input[name=rate]::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-}
-
-input[name=rate] {
-    -moz-appearance: textfield;
-}
-
-input[name=dollars]::-webkit-outer-spin-button,
-input[name=dollars]::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-}
-
-input[name=dollars] {
-    -moz-appearance: textfield;
-}
-
-input[name=salary]::-webkit-outer-spin-button,
-input[name=salary]::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-}
-
-input[name=salary] {
-    -moz-appearance: textfield;
-}
-
-
+/* =========================================================
+   14. RESPONSIVE
+   ========================================================= */
 
 @media (max-width: 980px) {
+
     .text-m {
         font-size: 14px;
     }
@@ -707,7 +942,9 @@ input[name=salary] {
     }
 }
 
+
 @media (max-width: 860px) {
+
     .dropdownDollar {
         display: block;
     }
@@ -729,7 +966,9 @@ input[name=salary] {
     }
 }
 
+
 @media (max-width: 688px) {
+
     .fas-dl {
         display: none;
     }
@@ -743,20 +982,24 @@ input[name=salary] {
     }
 }
 
+
 @media (max-width: 502px) {
+
     .form-control-sede {
         font-size: 10px !important;
+        width: 90px;
     }
 
     .op-nav {
         font-size: 10px !important;
     }
 
-    .form-control-sede {
-        width: 90px;
-    }
-
     #searchBox {
         width: 150px !important;
     }
 }
+
+
+/* =========================================================
+   FIN
+   ========================================================= */

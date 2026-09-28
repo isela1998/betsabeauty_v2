@@ -134,7 +134,7 @@ function alert_action(title, content, callback, cancel) {
 function alertSweetErrorProducts(title) {
   const Toast = Swal.mixin({
     toast: true,
-    position: 'botoom-end',
+    position: 'bottom-end',
     showConfirmButton: false,
     timer: 2000,
     timerProgressBar: true,
@@ -153,7 +153,7 @@ function alertSweetErrorProducts(title) {
 function moduleInProcess() {
   const Toast = Swal.mixin({
     toast: true,
-    position: 'botoom-end',
+    position: 'bottom-end',
     showConfirmButton: false,
     timer: 2000,
     timerProgressBar: true,
@@ -172,7 +172,7 @@ function moduleInProcess() {
 function alertSweetError(title) {
   const Toast = Swal.mixin({
     toast: true,
-    position: 'botoom-end',
+    position: 'bottom-end',
     showConfirmButton: false,
     timer: 3000,
     timerProgressBar: true,

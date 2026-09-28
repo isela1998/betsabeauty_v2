@@ -337,7 +337,43 @@ class ProductForm(ModelForm):
                     'autocomplete': 'off'
                 }
             ),
-            'cost':TextInput(
+        }
+        exclude = ['status']
+
+    def save(self, commit=True):
+        data = {}
+        form = super()
+        try:
+            if form.is_valid():
+                form.save()
+            else:
+                data['error'] = form.errors
+        except Exception as e:
+            data['error'] = str(e)
+        return data
+
+class ProductSedeForm(ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['price_dl'].widget.attrs['autofocus'] = True
+
+    class Meta:
+        model = ProductSede
+        fields = '__all__'
+        widgets = {
+            'product': Select(
+                attrs={
+                    'class': 'form-control medium select2',
+                    'style': 'width: 100%',
+                }
+            ),
+            'sede': Select(
+                attrs={
+                    'class': 'form-control medium',
+                    'style': 'width: 100%',
+                }
+            ),
+            'cost': TextInput(
                 attrs={
                     'placeholder': 'Costo $',
                     'class': 'form-control text-center inputNumberFormat',
@@ -345,7 +381,7 @@ class ProductForm(ModelForm):
                     'min': 0
                 }
             ),
-            'price_dl':TextInput(
+            'price_dl': TextInput(
                 attrs={
                     'placeholder': 'Venta $',
                     'class': 'form-control text-center inputNumberFormat',
@@ -353,14 +389,14 @@ class ProductForm(ModelForm):
                     'min': 0
                 }
             ),
-            'quantity':NumberInput(
+            'quantity': NumberInput(
                 attrs={
                     'placeholder': 'Cantidad',
                     'class': 'form-control text-center',
                     'onclick': 'this.select()',
                     'autocomplete': 'off',
                     'min': '0.000',
-                    'step': '0.001',  
+                    'step': '0.001',
                     'value': '0.000',
                 }
             ),
@@ -385,7 +421,7 @@ class ProductUpForm(ModelForm):
         self.fields['quantity'].widget.attrs['autofocus'] = True
 
     class Meta:
-        model = Product
+        model = ProductSede
         fields = '__all__'
         widgets = {
             'quantity': NumberInput(attrs={
@@ -398,7 +434,7 @@ class ProductUpForm(ModelForm):
                 'value': '0.000',
             }),
         }
-        exclude = ['product', 'code', 'category', 'type_product', 'brand', 'description', 'price', 'cost', 'gain', 'price_dl', 'price_bs', 'status']
+        exclude = ['product', 'sede', 'price', 'cost', 'gain', 'price_dl', 'price_bs', 'status']
 
     def save(self, commit=True):
         data = {}
@@ -612,7 +648,7 @@ class SaleForm(ModelForm):
                 }
             ),
         }
-        exclude = ['control_number']
+        exclude = ['control_number', 'sede']
 
     def save(self, commit=True):
         data = {}
@@ -669,7 +705,7 @@ class DebtForm(ModelForm):
                 }
             ),
         }
-        exclude = ['datehour']
+        exclude = ['datehour', 'sede']
 
     def save(self, commit=True):
         data = {}
@@ -764,7 +800,7 @@ class CashMovementForm(ModelForm):
                 'autocomplete': 'off',
             }),
         }
-        exclude = ['user', 'date_time', 'amount_dl', 'status']
+        exclude = ['user', 'date_time', 'amount_dl', 'status', 'sede']
 
     def save(self, commit=True):
         data = {}

@@ -1,7 +1,7 @@
 {% load static %} {% load humanize %}
 <aside class="main-sidebar sidebar-dark-primary elevation-4">
     <div class="sidebar">
-        <div class="text-center img-logo-mf">
+        <div class="text-center img-logo">
             <a href="{% url 'crud:dashboard' %}">
                 <img id="img-sidebar-collapsed" src="/media/img/logo/logo.png" alt="logo" class="img-fluid">
             </a>
@@ -20,18 +20,6 @@
                         <i class="nav-icon fas fa-home"></i>
                         <p class="p-nav">
                             INICIO
-                        </p>
-                    </a>
-                </li>
-                <hr class="hr_division">
-            </ul>
-            <ul class="nav nav-pills nav-sidebar flex-column" data-widget="treeview" role="menu" data-accordion="false">
-                <li class="nav-header"><b>CALENDARIO</b></li>
-                <li class="nav-item">
-                    <a href="{% url 'crud:events' %}" class="nav-link">
-                        <i class="nav-icon fas fa-calendar-alt"></i>
-                        <p class="p-nav">
-                            Eventos
                         </p>
                     </a>
                 </li>

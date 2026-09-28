@@ -95,6 +95,25 @@ class Eventos(models.Model):
         verbose_name_plural = 'Eventos'
         ordering = ['id']
 
+class Sede(models.Model):
+    name = models.CharField(max_length=150, unique=True, verbose_name='Sede')
+    address = models.CharField(max_length=255, blank=True, null=True, verbose_name='Dirección')
+    phone = models.CharField(max_length=50, blank=True, null=True, verbose_name='Teléfono')
+    is_main = models.BooleanField(default=False, verbose_name='Sede Principal')
+    status = models.IntegerField(default=1, verbose_name='Estatus')
+
+    def __str__(self):
+        return self.name
+
+    def toJSON(self):
+        item = model_to_dict(self)
+        return item
+
+    class Meta:
+        verbose_name = 'Sede'
+        verbose_name_plural = 'Sedes'
+        ordering = ['id']
+
 # NEW MODELS
 class Dolar(models.Model):
     dolar = models.DecimalField(default=0.00, max_digits=30, decimal_places=2)
@@ -159,12 +178,7 @@ class Product(models.Model):
     product = models.CharField(max_length=150, verbose_name='Producto')
     brand = models.CharField(max_length=150, verbose_name='Marca')
     description = models.TextField(max_length=9999, verbose_name='Descripción', null=True, blank=True)
-    price = models.DecimalField(default=0.00, max_digits=30, decimal_places=2, verbose_name="Precio sin IVA")
-    cost = models.DecimalField(default=0.00, max_digits=30, decimal_places=2, verbose_name="Precio costo")
-    price_dl = models.DecimalField(default=0.00, max_digits=30, decimal_places=2, verbose_name="Precio venta")
-    price_bs = models.DecimalField(default=0.00, max_digits=30, decimal_places=2, verbose_name="Precio bolivares")
-    gain = models.DecimalField(default=0.00, max_digits=30, decimal_places=2, verbose_name="Ganancia")
-    quantity = models.DecimalField(default=0, max_digits=30, decimal_places=3, verbose_name="Cantidad")
+    version = models.PositiveIntegerField(default=1, editable=False)
     status = models.IntegerField(default=1)
 
     def __str__(self):
@@ -174,7 +188,40 @@ class Product(models.Model):
         item = model_to_dict(self)
         item['category'] = self.category.toJSON()
         item['type_product'] = self.type_product.toJSON()
-        # item['quantity'] = format(self.quantity, '.3f')
+        return item
+
+    def toJSON_with_sede(self, sede):
+        item = self.toJSON()
+        try:
+            ps = self.productsede_set.get(sede=sede)
+            item['sede'] = ps.toJSON()
+        except ProductSede.DoesNotExist:
+            item['sede'] = None
+        return item
+    
+    class Meta:
+        verbose_name = 'Producto (Ventas)'
+        verbose_name_plural = 'Productos (Ventas)'
+        ordering = ['id']
+
+class ProductSede(models.Model):
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, verbose_name='Producto')
+    sede = models.ForeignKey(Sede, on_delete=models.PROTECT, verbose_name='Sede')
+    price = models.DecimalField(default=0.00, max_digits=30, decimal_places=2, verbose_name="Precio sin IVA")
+    cost = models.DecimalField(default=0.00, max_digits=30, decimal_places=2, verbose_name="Precio costo")
+    price_dl = models.DecimalField(default=0.00, max_digits=30, decimal_places=2, verbose_name="Precio venta")
+    price_bs = models.DecimalField(default=0.00, max_digits=30, decimal_places=2, verbose_name="Precio bolivares")
+    gain = models.DecimalField(default=0.00, max_digits=30, decimal_places=2, verbose_name="Ganancia")
+    quantity = models.DecimalField(default=0, max_digits=30, decimal_places=3, verbose_name="Cantidad")
+    version = models.PositiveIntegerField(default=1, editable=False)
+    status = models.IntegerField(default=1)
+
+    def __str__(self):
+        return '{} - {}'.format(self.product.product, self.sede.name)
+
+    def toJSON(self):
+        item = model_to_dict(self, exclude=['product'])
+        item['sede'] = self.sede.toJSON()
         item['quantity'] = float(self.quantity) if self.quantity % 1 != 0 else int(self.quantity)
         item['cost'] = format(self.cost, '.2f')
         item['price'] = format(self.price, '.2f')
@@ -182,10 +229,11 @@ class Product(models.Model):
         item['price_bs'] = format(self.price_bs, '.2f')
         item['gain'] = format(self.gain, '.2f')
         return item
-    
+
     class Meta:
-        verbose_name = 'Producto (Ventas)'
-        verbose_name_plural = 'Productos (Ventas)'
+        verbose_name = 'Inventario por Sede'
+        verbose_name_plural = 'Inventario por Sede'
+        unique_together = ('product', 'sede')
         ordering = ['id']
 
 class Client(models.Model):
@@ -224,8 +272,10 @@ class Method_pay(models.Model):
         verbose_name_plural = 'Métodos de pago'
         ordering = ['id']
 
+
 class Sale(models.Model):
     user = models.CharField(max_length=255, default='NA', verbose_name="Vendedor")
+    sede = models.ForeignKey(Sede, on_delete=models.PROTECT, verbose_name="Sede")
     client = models.ForeignKey(Client, on_delete=models.PROTECT)
     datejoined = models.DateField(max_length=10, default=date.today().strftime('%Y-%m-%d'), verbose_name="Fecha")
     datehour = models.CharField(default=date.today().strftime('%Y-%m-%d'), max_length=30, verbose_name="Fecha")
@@ -253,6 +303,7 @@ class Sale(models.Model):
     def toJSON(self):
         item = model_to_dict(self)
         item['client'] = self.client.toJSON()
+        item['sede'] = self.sede.toJSON() if self.sede else None
         item['subtotal'] = format(self.subtotal, '.2f')
         item['discount'] = format(self.discount, '.2f')
         item['iva'] = format(self.iva, '.2f')
@@ -299,6 +350,7 @@ class DetSale(models.Model):
         ordering = ['id']
 
 class Credit(models.Model):
+    sede = models.ForeignKey(Sede, on_delete=models.PROTECT, verbose_name="Sede")
     client = models.ForeignKey(Client, on_delete=models.PROTECT)
     last_credit_date = models.DateField(max_length=10, default=date.today().strftime('%Y-%m-%d'), verbose_name="Fecha")
     datehour = models.CharField(default=date.today().strftime('%Y-%m-%d'), max_length=30, verbose_name="Fecha")
@@ -310,6 +362,7 @@ class Credit(models.Model):
     def toJSON(self):
         item = model_to_dict(self)
         item['client'] = self.client.toJSON()
+        item['sede'] = self.sede.toJSON() if self.sede else None
         item['totalDebt'] = format(self.totalDebt, '.2f')
         item['det'] = [i.toJSON() for i in self.detcredit_set.all()]
         return item
@@ -350,6 +403,7 @@ class DetCredit(models.Model):
 
 class Budget(models.Model):
     user = models.CharField(max_length=255, default='NA', verbose_name="Vendedor")
+    sede = models.ForeignKey(Sede, on_delete=models.PROTECT, verbose_name="Sede")
     budget_number = models.CharField(max_length=255, default='00000000', verbose_name="Presupuesto Nº")
     client = models.ForeignKey(Client, on_delete=models.PROTECT)
     datejoined = models.DateField(max_length=10, default=date.today().strftime('%Y-%m-%d'), verbose_name="Fecha")
@@ -367,6 +421,7 @@ class Budget(models.Model):
     def toJSON(self):
         item = model_to_dict(self)
         item['client'] = self.client.toJSON()
+        item['sede'] = self.sede.toJSON() if self.sede else None
         item['subtotal'] = format(self.subtotal, '.2f')
         item['discount'] = format(self.discount, '.2f')
         item['iva'] = format(self.iva, '.2f')
@@ -406,6 +461,7 @@ class DetBudget(models.Model):
         ordering = ['id']
 
 class Debt(models.Model):
+    sede = models.ForeignKey(Sede, on_delete=models.PROTECT, verbose_name="Sede")
     name = models.CharField(max_length=255, verbose_name="Nombre/Razón Social")
     description = models.CharField(max_length=255, verbose_name='Descripción')
     last_credit_date = models.DateField(max_length=10, default=date.today().strftime('%Y-%m-%d'), verbose_name="Fecha")
@@ -417,6 +473,7 @@ class Debt(models.Model):
 
     def toJSON(self):
         item = model_to_dict(self)
+        item['sede'] = self.sede.toJSON() if self.sede else None
         item['totalDebt'] = format(self.totalDebt, '.2f')
         item['det'] = [i.toJSON() for i in self.detdebt_set.all()]
         return item
@@ -448,6 +505,7 @@ class DetDebt(models.Model):
         ordering = ['id']
 
 class CashMovement(models.Model):
+    sede = models.ForeignKey(Sede, on_delete=models.PROTECT, verbose_name="Sede")
     user = models.ForeignKey(User, on_delete=models.PROTECT, verbose_name="Registrado por")
     date_time = models.DateTimeField(auto_now_add=True)
     tipo = models.CharField(max_length=10, choices=TIPO_CHOICES)
@@ -462,6 +520,7 @@ class CashMovement(models.Model):
     
     def toJSON(self):
         item = model_to_dict(self)
+        item['sede'] = self.sede.toJSON() if self.sede else None
         item['amount_bs'] = format(self.amount_bs, '.2f')
         item['amount_dl'] = format(self.amount_dl, '.2f')
         item['method_pay'] = self.method_pay.toJSON()

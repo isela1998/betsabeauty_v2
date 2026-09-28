@@ -1,27 +1,23 @@
 from django.views.generic import TemplateView
-from django.http import HttpResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
-from urllib import request
-from django.utils import timezone
 from django.db import transaction
-from config.settings import MEDIA_URL
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.contrib.auth.mixins import LoginRequiredMixin
-from mf.crud.mixins import IsSuperuserMixin, ValidatePermissionMixin
+from mf.crud.mixins import ValidatePermissionMixin
 
-from datetime import date
-from datetime import datetime, timedelta
+from datetime import date, datetime
 
-from mf.crud.models import Dolar, Product, Sale, DetSale, DetCredit, Credit
+# CORREGIDO (multisede): Product -> ProductSede (price_bs/price_dl viven
+# ahí ahora). Se quitó el import de Credit, que no se usaba en este archivo.
+from mf.crud.models import Dolar, ProductSede, Sale, DetSale, DetCredit
 from django.db.models.functions import Coalesce
 from django.db.models import Sum
 
 from mf.crud.functions import *
 
-import os
-from pathlib import Path
 
 class DashboardView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
     template_name = 'dashboard.html'
@@ -34,160 +30,136 @@ class DashboardView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
     def post(self, request, *args, **kwargs):
         data = {}
         try:
-            print(request)
-            db = 'default'
             action = request.POST['action']
             if action == 'get_graph_sales':
-                group = request.user.groups.first()
-                if group.id == 1:
-                    data = self.get_graph_sales(db)
+                data = self.get_graph_sales()
             elif action == 'get_graph_products':
-                group = request.user.groups.first()
-                if group.id == 1:
-                    data = {
-                        'name': 'Ventas',
-                        'text': 'Productos',
-                        'colorByPoint': True,
-                        'data': self.get_graph_products(db)
-                    }
+                data = {
+                    'name': 'Ventas',
+                    'text': 'Productos',
+                    'colorByPoint': True,
+                    'data': self.get_graph_products()
+                }
             elif action == 'upDolar':
-                perms = ['change_dolar',]
+                perms = ['change_dolar']
                 group = request.user.groups.first()
-                authorized = ValidatePermissions(perms, group)
-                if(authorized == False):
+                authorized = ValidatePermissions(perms, group) if group else request.user.is_superuser
+
+                if not authorized:
                     data['error'] = 'Disculpe, usted no tiene permisos para ejecutar esta acción'
-                if ',' in request.POST['dolar']:  
+                    return JsonResponse(data, safe=False)
+
+                if ',' in request.POST['dolar']:
                     data['error'] = 'Por favor, utiliza punto (.) en lugar de coma (,)'
-                elif(authorized == True):
-                    generalRate = float(request.POST['dolar'])
-                    with transaction.atomic():
-                        dolar = Dolar.objects.get(pk=1)
-                        dolar.dolar = float(request.POST['dolar'])
-                        dolar.save()
-                    self.update_prices(generalRate)
+                    return JsonResponse(data, safe=False)
+
+                generalRate = float(request.POST['dolar'])
+                with transaction.atomic():
+                    dolar = Dolar.objects.get(pk=1)
+                    dolar.dolar = generalRate
+                    dolar.save()
+                self.update_prices(generalRate)
             else:
                 data['error'] = 'Ha ocurrido un error'
         except Exception as e:
             data['error'] = str(e)
         return JsonResponse(data, safe=False)
-    
-    
-    def update_prices(self, dl):
-        data = []
-        product = Product.objects.using('default').all()
-        for p in product:
-            p.price_bs = float(p.price_dl) * float(dl)
-            p.save()
-        return data
 
-    def get_graph_sales(self, db):
+    def _sede_activa_id(self):
+        """
+        NUEVO (multisede): sede con la que trabaja el usuario en esta
+        sesión (la fija el login, y el selector del header la puede
+        cambiar). None significa "todas las sedes" — en la práctica solo
+        aplica a un superusuario, que es el único que puede quedarse sin
+        sede seleccionada.
+        """
+        return self.request.session.get('sede_id')
+
+    def update_prices(self, dl):
+       rate, cent, iva = Decimal(str(dl)), Decimal('0.01'), Decimal('1.16')
+       with transaction.atomic():
+           for ps in ProductSede.objects.all():
+               ps.price_bs = (ps.price_dl * rate).quantize(cent, ROUND_HALF_UP)
+               ps.price = (ps.price_bs / iva).quantize(cent, ROUND_HALF_UP)
+               ps.save(update_fields=['price_bs', 'price'])
+
+    def get_graph_sales(self):
         data_contado = []
         data_credito = []
         data_abonos = []
-        
+        sede_id = self._sede_activa_id()
+
         try:
             year = datetime.now().year
             for m in range(1, 13):
+                ventas_mes = Sale.objects.filter(datejoined__year=year, datejoined__month=m)
+                credit_mes = DetCredit.objects.filter(last_credit_date__year=year, last_credit_date__month=m)
+
+                if sede_id:
+                    ventas_mes = ventas_mes.filter(sede_id=sede_id)
+                    credit_mes = credit_mes.filter(credit__sede_id=sede_id)
+
                 # Ventas al contado (status=0)
-                total_contado = Sale.objects.filter(
-                    datejoined__year=year, 
-                    datejoined__month=m, 
-                    status=0
-                ).aggregate(r=Coalesce(Sum('total'), 0.0)).get('r')
+                total_contado = ventas_mes.filter(status=0).aggregate(
+                    r=Coalesce(Sum('total'), 0.0)).get('r')
                 data_contado.append(float(total_contado))
-                
+
                 # Ventas a crédito (status=1)
-                total_credito = Sale.objects.filter(
-                    datejoined__year=year, 
-                    datejoined__month=m, 
-                    status=1
-                ).aggregate(r=Coalesce(Sum('total'), 0.0)).get('r')
+                total_credito = ventas_mes.filter(status=1).aggregate(
+                    r=Coalesce(Sum('total'), 0.0)).get('r')
                 data_credito.append(float(total_credito))
 
-                # Créditos cobrados (status=1)
-                total_abonos = DetCredit.objects.filter(
-                    last_credit_date__year=year, 
-                    last_credit_date__month=m, 
-                    status=1,
-                    operation='-'
-                ).exclude(status=0).exclude(status=2).aggregate(r=Coalesce(Sum('quantity'), 0.0)).get('r')
+                # Créditos cobrados
+                total_abonos = credit_mes.filter(
+                    status=1, operation='-'
+                ).exclude(status=0).exclude(status=2).aggregate(
+                    r=Coalesce(Sum('quantity'), 0.0)).get('r')
                 data_abonos.append(float(total_abonos))
 
-                
         except Exception as e:
             print(f"Error en la gráfica: {e}")
-            
+
         return [
-            {
-                'name': 'Ventas al Contado',
-                'data': data_contado,
-                'color': '#2ecc71'
-            },
-            {
-                'name': 'Ventas a Crédito',
-                'data': data_credito,
-                'color': '#f6c23e'
-            },
-            {
-                'name': 'Abonos de Créditos',
-                'data': data_abonos,
-                'color': '#40e0d0'
-            }
+            {'name': 'Ventas al Contado', 'data': data_contado, 'color': '#2ecc71'},
+            {'name': 'Ventas a Crédito', 'data': data_credito, 'color': '#f6c23e'},
+            {'name': 'Abonos de Créditos', 'data': data_abonos, 'color': '#40e0d0'},
         ]
 
-    def get_graph_products(self, db):
+    def get_graph_products(self):
         data = []
         year = datetime.now().year
         month = datetime.now().month
+        sede_id = self._sede_activa_id()
         try:
-            sales_data = DetSale.objects.using(db).filter(
+            qs = DetSale.objects.filter(
                 sale__datejoined__year=year,
                 sale__datejoined__month=month,
                 prod__status=1
-            ).values(
-                'prod__brand', 'prod__product'
-            ).annotate(
-                total_qty=Sum('quantity') 
+            )
+            # NUEVO (multisede)
+            if sede_id:
+                qs = qs.filter(sale__sede_id=sede_id)
+
+            sales_data = qs.values('prod__brand', 'prod__product').annotate(
+                total_qty=Sum('quantity')
             ).order_by('-total_qty')[:15]
-            
+
             for item in sales_data:
                 data.append({
                     'name': f"{item['prod__brand']} {item['prod__product']}",
-                    'y': float(item['total_qty']) 
+                    'y': float(item['total_qty'])
                 })
         except Exception as e:
             print(f"Error en productos: {e}")
-            
+
         return data
 
     def get_name_month(self):
-        data = ''
-        month = datetime.now().month
-        if month == 1:
-            data = 'Enero'
-        elif month == 2:
-            data = 'Febrero'
-        elif month == 3:
-            data = 'Marzo'
-        elif month == 4:
-            data = 'Abril'
-        elif month == 5:
-            data = 'Mayo'
-        elif month == 6:
-            data = 'Junio'
-        elif month == 7:
-            data = 'Julio'
-        elif month == 8:
-            data = 'Agosto'
-        elif month == 9:
-            data = 'Septiembre'
-        elif month == 10:
-            data = 'Octubre'
-        elif month == 11:
-            data = 'Noviembre'
-        elif month == 12:
-            data = 'Diciembre'
-        return data
+        meses = {
+            1: 'Enero', 2: 'Febrero', 3: 'Marzo', 4: 'Abril', 5: 'Mayo', 6: 'Junio',
+            7: 'Julio', 8: 'Agosto', 9: 'Septiembre', 10: 'Octubre', 11: 'Noviembre', 12: 'Diciembre',
+        }
+        return meses.get(datetime.now().month, '')
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

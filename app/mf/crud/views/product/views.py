@@ -2,12 +2,11 @@
 import logging
 import os
 from datetime import date
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.staticfiles import finders
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.db.models import F
@@ -21,19 +20,21 @@ from django.views.generic import TemplateView
 from xhtml2pdf import pisa
 
 from mf.crud.forms import CategoryForm, ProductForm, ProductSedeForm, ProductUpForm, TypeProductForm
-from mf.crud.functions import (
-    ValidatePermissions, get_dollar, getCompanyData, get_events_today, get_q_events_today,
-)
+from mf.crud.functions import get_dollar, getCompanyData, get_events_today, get_q_events_today
 from mf.crud.mixins import ValidatePermissionMixin
-from mf.crud.models import Category, Dolar, Product, ProductSede, Sede, Type_product
+from mf.crud.models import Category, Product, ProductSede, Sede, Type_product
 from mf.crud.sede_utils import allowed_sede_ids, get_active_sede_id, resolve_write_sede_id
+from mf.crud.view_utils import (
+    ActionError, ConcurrencyConflict, RequirePermissionsMixin, safe_pdf_link_callback,
+    clean as _clean, to_int as _to_int, to_decimal as _to_decimal,
+    form_errors as _form_errors, get_rate as _get_rate,
+)
 
 logger = logging.getLogger(__name__)
 
 CENT = Decimal('0.01')
 IVA_FACTOR = Decimal('1.16')
 LOW_STOCK_THRESHOLD = Decimal('5')
-MAX_AMOUNT = Decimal('999999999999')
 
 NOT_FOUND_MESSAGE = 'El producto ya no existe en esta sede o usted no tiene acceso a él. Actualice la lista.'
 CONFLICT_MESSAGE = (
@@ -42,66 +43,15 @@ CONFLICT_MESSAGE = (
 )
 
 
-class ActionError(Exception):
-    """Error de validación o de negocio con un mensaje seguro para mostrar al usuario."""
-
-
-class ConcurrencyConflict(ActionError):
-    """Otro usuario modificó el registro después de que este usuario lo cargó."""
-
-
 # ----------------------------------------------------------------------
-# Helpers de parseo y cálculo (Decimal en vez de float: es dinero/inventario)
+# Cálculo de precios (Decimal en vez de float: es dinero/inventario). El
+# resto de helpers de parseo/errores son genéricos y viven en view_utils.
 # ----------------------------------------------------------------------
-def _clean(value):
-    return (value or '').strip()
-
-
-def _to_int(raw, label):
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        raise ActionError(f'{label}: datos incompletos. Recargue la página e intente de nuevo.')
-
-
-def _to_decimal(raw, label, min_value=Decimal('0'), places=2):
-    raw = _clean(raw)
-    if ',' in raw:
-        raise ActionError(f'{label}: use punto (.) como separador decimal, no coma (,).')
-    try:
-        value = Decimal(raw)
-    except InvalidOperation:
-        raise ActionError(f'{label}: debe ser un número válido.')
-    if not value.is_finite():
-        raise ActionError(f'{label}: debe ser un número válido.')
-    if value < min_value:
-        raise ActionError(f'{label}: no puede ser menor que {min_value}.')
-    if value > MAX_AMOUNT:
-        raise ActionError(f'{label}: el valor es demasiado grande.')
-    return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
-
-
 def _calc_prices(price_dl, rate):
     """Devuelve (price_bs, price_sin_iva) a partir del precio en $ y la tasa."""
     price_bs = (price_dl * rate).quantize(CENT, rounding=ROUND_HALF_UP)
     price = (price_bs / IVA_FACTOR).quantize(CENT, rounding=ROUND_HALF_UP)
     return price_bs, price
-
-
-def _get_rate():
-    try:
-        return Dolar.objects.get(pk=1).dolar
-    except Dolar.DoesNotExist:
-        raise ActionError('No hay una tasa del dólar configurada. Regístrela en el panel principal.')
-
-
-def _form_errors(form):
-    parts = []
-    for field, errors in form.errors.items():
-        label = form.fields[field].label if field in form.fields else None
-        text = ' '.join(errors)
-        parts.append(f'{label}: {text}' if label else text)
-    return ' | '.join(parts)
 
 
 def _number(value):
@@ -152,7 +102,7 @@ def _scoped_product_sedes(request):
     return queryset.filter(sede_id__in=allowed_sede_ids(request.user)), None
 
 
-class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
+class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermissionsMixin, TemplateView):
     template_name = 'product/list.html'
     permission_required = 'view_product'
 
@@ -199,18 +149,6 @@ class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView)
             logger.exception('Error inesperado en ProductListView')
             data = {'error': 'Ha ocurrido un error inesperado. Intente de nuevo.'}
         return JsonResponse(data, safe=False)
-
-    # ------------------------------------------------------------------
-    # Permisos
-    # ------------------------------------------------------------------
-    def _require_permissions(self, perms):
-        user = self.request.user
-        if user.is_superuser:
-            return
-        group = user.groups.first()
-        # Sin grupo no hay permisos que validar (antes esto podía romper con AttributeError).
-        if not group or not ValidatePermissions(perms, group):
-            raise ActionError('Disculpe, usted no tiene permisos para ejecutar esta acción.')
 
     # ------------------------------------------------------------------
     # Acciones
@@ -403,34 +341,8 @@ class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView)
 class InventaryPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
     permission_required = 'view_product'
 
-    @staticmethod
-    def _safe_path(root, relative_path):
-        root = os.path.realpath(root)
-        path = os.path.realpath(os.path.join(root, relative_path))
-        if path != root and not path.startswith(root + os.sep):
-            raise ValueError('Ruta fuera del directorio permitido.')
-        return path
-
     def link_callback(self, uri, rel):
-        """
-        Convierte URIs de /media/ y /static/ en rutas del sistema para xhtml2pdf.
-        Solo se permiten recursos locales dentro de esos directorios (nada de URLs
-        externas ni '../'), para que el PDF no pueda usarse para leer archivos
-        arbitrarios ni hacer peticiones a otros servidores.
-        """
-        if uri.startswith(settings.MEDIA_URL):
-            path = self._safe_path(settings.MEDIA_ROOT, uri[len(settings.MEDIA_URL):])
-        elif uri.startswith(settings.STATIC_URL):
-            relative = uri[len(settings.STATIC_URL):]
-            found = finders.find(relative)
-            if isinstance(found, (list, tuple)):
-                found = found[0] if found else None
-            path = found or self._safe_path(settings.STATIC_ROOT, relative)
-        else:
-            raise ValueError(f'Recurso no permitido en el PDF: {uri}')
-        if not os.path.isfile(path):
-            raise FileNotFoundError(path)
-        return path
+        return safe_pdf_link_callback(uri)
 
     def get(self, request, *args, **kwargs):
         try:

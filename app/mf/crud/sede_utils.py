@@ -91,3 +91,34 @@ def resolve_write_sede_id(request, posted=None):
     if target not in allowed:
         raise SedeAccessError('No tiene acceso a la sede seleccionada.')
     return target
+
+
+def _next_counter(sede_id, field_name):
+    """
+    Genera el siguiente número de un documento (factura, presupuesto...) de
+    forma atómica e independiente por sede: cada sede lleva su propia
+    numeración porque administra sus cuentas por separado.
+
+    select_for_update() bloquea la fila de esa Sede como mutex: si dos
+    ventas de la MISMA sede se guardan al mismo tiempo, la segunda espera a
+    que la primera termine su transacción antes de leer el contador, así
+    nunca se repite un número. Ventas de sedes distintas no se bloquean
+    entre sí (cada una bloquea una fila distinta de Sede).
+
+    Debe llamarse dentro del transaction.atomic() que guarda el documento
+    completo (Sale/Budget + sus detalles), para que el bloqueo se libere
+    junto con el commit o el rollback de toda la operación.
+    """
+    sede = Sede.objects.select_for_update().get(pk=sede_id)
+    number = getattr(sede, field_name)
+    setattr(sede, field_name, number + 1)
+    sede.save(update_fields=[field_name])
+    return f'{number:0>8}'
+
+
+def next_invoice_number(sede_id):
+    return _next_counter(sede_id, 'next_invoice_number')
+
+
+def next_budget_number(sede_id):
+    return _next_counter(sede_id, 'next_budget_number')

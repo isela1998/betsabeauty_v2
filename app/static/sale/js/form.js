@@ -1,8 +1,13 @@
 var tableProducts;
 var tablePendingChanges;
-var sede = localStorage.getItem('sede');
-var sede_id = 0;
 var client;
+
+// Escapa texto antes de insertarlo como HTML: sin esto, un nombre de
+// cliente/producto como <img src=x onerror=...> se ejecutaba en el
+// navegador de cualquiera que abriera esta pantalla (XSS almacenado).
+function escapeHtml(value) {
+  return $('<div>').text(value == null ? '' : value).html();
+}
 
 function validatePay() {
     let pay1 = 0;
@@ -66,7 +71,6 @@ function ejecutarEnvioVenta(formElement, btnSubmit) {
     let parameters = new FormData(formElement);
     parameters.append('sales', JSON.stringify(sales.items));
     parameters.append('action', 'add');
-    parameters.append('sede', sede);
 
     submit_with_ajax_with_error(
       window.location.pathname,
@@ -156,7 +160,7 @@ var sales = {
           class: 'text-left tdLarger',
           orderable: false,
           render: function (data, type, row, meta) {
-            return `<span class="pointer-1 product-name" data-title="Stock: ${row.initial}"> ${row.category.name} - ${row.brand} ${row.product} (${row.type_product.name})</span>`;
+            return `<span class="pointer-1 product-name" data-title="Stock: ${escapeHtml(row.initial)}"> ${escapeHtml(row.category.name)} - ${escapeHtml(row.brand)} ${escapeHtml(row.product)} (${escapeHtml(row.type_product.name)})</span>`;
           },
         },
         {
@@ -428,7 +432,6 @@ $(function () {
             
             return {
               term: textoBusqueda,
-              sede: sede,
               action: 'search_products',
             };
           },
@@ -492,7 +495,6 @@ $(function () {
           data: function (params) {
             let queryParameters = {
               term: params.term,
-              sede: sede,
               action: 'search_client',
             };
             return queryParameters;
@@ -622,7 +624,6 @@ $(function () {
       let parameters = new FormData(form);
       parameters.append('sales', JSON.stringify(sales.items));
       parameters.append('action', 'addBudget');
-      parameters.append('sede', sede);
       submit_with_ajax(
         window.location.pathname,
         parameters,
@@ -640,24 +641,15 @@ $(function () {
     convertToUpperCase();
     let parameters = new FormData(this);
     parameters.append('action', 'addClient');
-    parameters.append('sede', sede);
     submit_with_ajax(window.location.pathname, parameters, function (response) {
-      console.log(response);
-      let option =
-        '<option value="' +
-        response.id +
-        '">' +
-        response.names +
-        ' ' +
-        response.ci +
-        ' </option>';
+      let label = escapeHtml(response.names) + ' ' + escapeHtml(response.ci);
+      let option = '<option value="' + response.id + '">' + label + '</option>';
       document
         .getElementById('searchClient')
         .insertAdjacentHTML('beforeend', option);
 
       $('select[name="searchClient"]').val(response.id);
-      document.getElementById('select2-searchClient-container').innerHTML =
-        response.names + ' ' + response.ci;
+      document.getElementById('select2-searchClient-container').innerHTML = label;
       $('#modalClient').modal('hide');
       alertSweetSuccess('Cliente registrado con éxito');
     });

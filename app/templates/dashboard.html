@@ -35,13 +35,13 @@
                             <ion-icon src="{% static 'lib/ionicons/svg/pricetags-outline.svg' %}"></ion-icon>
                         </i>
                     </div>
-                    {% if request.user.is_superuser %}
-                    <!-- NUEVO (multisede): antes este enlace se mostraba a
-                         cualquiera con acceso al dashboard, aunque solo un
-                         superusuario tiene permiso real (change_dolar) para
-                         ejecutar la acción — afecta precios de TODAS las
-                         sedes a la vez. Ocultarlo evita un clic que
-                         siempre termina en "no tiene permisos". -->
+                    {% if can_change_dolar %}
+                    <!-- NUEVO (multisede): visible para quien tenga el
+                         permiso change_dolar. Un superusuario actualiza la
+                         tasa GLOBAL (afecta todas las sedes); un Gestor
+                         actualiza solo la tasa de SU sede activa. Antes
+                         estaba oculto para todo el que no fuera superusuario,
+                         lo que impedía a un Gestor autorizado usarlo. -->
                     <a href="#" class="small-box-footer upDolar">Actualizar tasa <i
                             class="fas fa-arrow-circle-right"></i></a>
                     {% endif %}
@@ -127,7 +127,7 @@
     </div>
 </div>
 <!-- Modal UpDolar -->
-{% if request.user.is_superuser %}
+{% if can_change_dolar %}
 <div class="modal fade show modalDolar" id="modal-sm" tabindex="-1" aria-modal="true">
     <div class="modal-dialog modal-sm">
         <div class="modal-content">
@@ -143,10 +143,14 @@
                 <div class="modal-body">
                     <div class="container-fluid">
                         <div class="form-group">
-                            <span>Los precios en bolivares serán actualizados</span><br>
+                            {% if request.user.is_superuser %}
+                            <span>Los precios en bolivares de <b>todas las sedes</b> serán actualizados</span><br>
+                            {% else %}
+                            <span>Los precios en bolivares de <b>su sede</b> serán actualizados</span><br>
+                            {% endif %}
                             <hr>
                             <input type="text" autocomplete="off" class="form-control inputNumberFormat" name="dolar"
-                                id="dolar" placeholder="Ingrese tasa general ($)" required>
+                                id="dolar" placeholder="Ingrese tasa ($)" required>
                             <hr>
                             <span><b>Ultima actualización: {{ dl.dolar1|intcomma }}</b></span>
                         </div>

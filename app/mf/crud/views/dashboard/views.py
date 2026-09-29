@@ -17,6 +17,7 @@ from django.db.models.functions import Coalesce
 from django.db.models import Sum
 
 from mf.crud.functions import *
+from mf.crud.sede_utils import resolve_write_sede_id
 
 
 class DashboardView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
@@ -41,11 +42,11 @@ class DashboardView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                     'data': self.get_graph_products()
                 }
             elif action == 'upDolar':
-                perms = ['change_dolar']
-                group = request.user.groups.first()
-                authorized = ValidatePermissions(perms, group) if group else request.user.is_superuser
-
-                if not authorized:
+                # CORREGIDO: el chequeo anterior evaluaba el grupo antes que
+                # is_superuser, así que un superusuario con un grupo sin el
+                # permiso change_dolar quedaba bloqueado. _can_change_dolar()
+                # revisa is_superuser primero.
+                if not self._can_change_dolar():
                     data['error'] = 'Disculpe, usted no tiene permisos para ejecutar esta acción'
                     return JsonResponse(data, safe=False)
 
@@ -55,15 +56,34 @@ class DashboardView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
 
                 generalRate = float(request.POST['dolar'])
                 with transaction.atomic():
-                    dolar = Dolar.objects.get(pk=1)
-                    dolar.dolar = generalRate
-                    dolar.save()
-                self.update_prices(generalRate)
+                    if request.user.is_superuser:
+                        # Superusuario: tasa GLOBAL (pk=1), afecta a TODAS las sedes.
+                        dolar = Dolar.objects.get(pk=1)
+                        dolar.dolar = generalRate
+                        dolar.save()
+                        self.update_prices(generalRate, sede_id=None)
+                    else:
+                        # Gestor: tasa PROPIA de su sede activa, no toca las demás.
+                        sede_id = resolve_write_sede_id(request, request.POST.get('sede'))
+                        Dolar.objects.update_or_create(sede_id=sede_id, defaults={'dolar': generalRate})
+                        self.update_prices(generalRate, sede_id=sede_id)
             else:
                 data['error'] = 'Ha ocurrido un error'
         except Exception as e:
             data['error'] = str(e)
         return JsonResponse(data, safe=False)
+
+    def _can_change_dolar(self):
+        """
+        Igual chequeo que usa la acción upDolar (permiso 'change_dolar'),
+        para decidir si se muestra el enlace/modal de "Actualizar tasa".
+        Antes el template lo ocultaba a cualquiera que no fuera superusuario,
+        lo que impedía a un Gestor autorizado usarlo.
+        """
+        if self.request.user.is_superuser:
+            return True
+        group = self.request.user.groups.first()
+        return bool(group) and ValidatePermissions(['change_dolar'], group)
 
     def _sede_activa_id(self):
         """
@@ -75,13 +95,19 @@ class DashboardView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
         """
         return self.request.session.get('sede_id')
 
-    def update_prices(self, dl):
-       rate, cent, iva = Decimal(str(dl)), Decimal('0.01'), Decimal('1.16')
-       with transaction.atomic():
-           for ps in ProductSede.objects.all():
-               ps.price_bs = (ps.price_dl * rate).quantize(cent, ROUND_HALF_UP)
-               ps.price = (ps.price_bs / iva).quantize(cent, ROUND_HALF_UP)
-               ps.save(update_fields=['price_bs', 'price'])
+    def update_prices(self, dl, sede_id=None):
+        """Recalcula price_bs/price. Con sede_id=None (tasa global, solo
+        superusuario) recalcula TODAS las sedes; con una sede puntual (tasa
+        propia de un Gestor) recalcula SOLO esa sede."""
+        rate, cent, iva = Decimal(str(dl)), Decimal('0.01'), Decimal('1.16')
+        queryset = ProductSede.objects.all()
+        if sede_id is not None:
+            queryset = queryset.filter(sede_id=sede_id)
+        with transaction.atomic():
+            for ps in queryset:
+                ps.price_bs = (ps.price_dl * rate).quantize(cent, ROUND_HALF_UP)
+                ps.price = (ps.price_bs / iva).quantize(cent, ROUND_HALF_UP)
+                ps.save(update_fields=['price_bs', 'price'])
 
     def get_graph_sales(self):
         data_contado = []
@@ -165,7 +191,8 @@ class DashboardView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         context['panel'] = 'PRINCIPAL'
         context['today'] = date.today()
-        context['dl'] = get_dollar()
+        context['dl'] = get_dollar(self._sede_activa_id())
+        context['can_change_dolar'] = self._can_change_dolar()
         context['month'] = self.get_name_month()
         context['year'] = datetime.now().year
         context['title_pag'] = 'Panel principal'

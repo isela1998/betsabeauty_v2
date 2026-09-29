@@ -76,9 +76,10 @@ function up_dolar() {
   
   var parameters = new FormData();
   parameters.append('dolar', dolar);
-  // NUEVO (multisede): se quitó parameters.append('sede', '') — la tasa
-  // del dólar es global (afecta a todas las sedes a la vez), el backend
-  // ya no espera ni usa este campo para esta acción.
+  // NUEVO (multisede): no se envía 'sede' — el backend decide el alcance
+  // según quién hace el cambio: un superusuario actualiza la tasa GLOBAL
+  // (todas las sedes); un Gestor, solo la de su sede activa (la resuelve
+  // el backend con resolve_write_sede_id, usando la sesión).
   parameters.append('action', 'upDolar');
   $.ajax({
     url: window.location.pathname,

@@ -86,11 +86,31 @@ def form_errors(form):
     return ' | '.join(parts)
 
 
-def get_rate():
+def get_rate(sede_id=None):
+    """
+    Tasa del dólar a usar. Si la sede indicada tiene su propia tasa (un
+    Gestor la fijó para su sede), se usa esa; si no, se usa la tasa GLOBAL
+    (fila sede=None, pk=1), que es la única que un superusuario administra y
+    afecta a todas las sedes sin tasa propia.
+    """
+    if sede_id is not None:
+        override = Dolar.objects.filter(sede_id=sede_id).first()
+        if override is not None:
+            return override.dolar
     try:
         return Dolar.objects.get(pk=1).dolar
     except Dolar.DoesNotExist:
         raise ActionError('No hay una tasa del dólar configurada. Regístrela en el panel principal.')
+
+
+def get_rates_by_sede(sede_ids):
+    """
+    Para lecturas que abarcan VARIAS sedes a la vez (ej. un superusuario
+    viendo "todas las sedes"): devuelve {sede_id: tasa} solo para las sedes
+    que tienen tasa propia. Las que falten en el dict deben resolverse con
+    la tasa global (get_rate()) — evita una consulta por fila.
+    """
+    return {d.sede_id: d.dolar for d in Dolar.objects.filter(sede_id__in=sede_ids)}
 
 
 def _safe_disk_path(root, relative_path):

@@ -17,7 +17,9 @@ from mf.crud.functions import getCompanyData, get_events_today, get_q_events_tod
 from mf.crud.mixins import ValidatePermissionMixin
 from mf.crud.models import CashMovement
 from mf.crud.sede_utils import allowed_sede_ids, get_active_sede_id
-from mf.crud.view_utils import ActionError, RequirePermissionsMixin, to_int as _to_int, get_rate as _get_rate
+from mf.crud.view_utils import (
+    ActionError, RequirePermissionsMixin, to_int as _to_int, get_rate as _get_rate, get_rates_by_sede,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,9 +76,15 @@ class CashMovementView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermi
         if end:
             queryset = queryset.filter(date_time__date__lte=end)
 
-        rate = _get_rate()
+        movements = list(queryset)
+        # Puede abarcar varias sedes (superusuario en "todas las sedes"): cada
+        # una muestra SU PROPIA tasa si tiene una fijada, o la global.
+        global_rate = _get_rate()
+        overrides = get_rates_by_sede({m.sede_id for m in movements})
+
         data = []
-        for m in queryset:
+        for m in movements:
+            rate = overrides.get(m.sede_id, global_rate)
             item = m.toJSON()
             item['dl'] = float(rate)
             hora_local = timezone.localtime(m.date_time)

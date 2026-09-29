@@ -15,6 +15,7 @@
 # Ajusta 'mf.crud' si guardas este archivo en otra app.
 
 from mf.crud.models import Sede
+from mf.crud.view_utils import has_permissions
 
 
 def sede_activa(request):
@@ -43,4 +44,10 @@ def sede_activa(request):
         'sedes_disponibles': sedes_disponibles,
         'sede_activa_id': sede_activa_id,
         'sede_activa_nombre': sede_activa_nombre,
+        # RBAC para el menú (sidebar.html): un Gestor con estos permisos ve lo
+        # mismo que un superusuario en su propia sede; Ventas, sin ellos, no.
+        # El servidor sigue siendo quien realmente bloquea cada vista; esto
+        # solo evita mostrar un enlace que terminaría en "Acceso Denegado".
+        'puede_gestionar_productos': has_permissions(user, ['add_product']),
+        'puede_ver_debt': has_permissions(user, ['view_debt']),
     }

@@ -19,7 +19,7 @@
 {% endblock %} {% block rows %} {% endblock %}
 
 {% block buttons_list %}
-{% if request.user.is_superuser %}
+{% if puede_gestionar_productos %}
 <a class="btn btn-outline-info btnAdd">
     <i class="fas fa-plus"></i> <i class="fas fa-box-open"></i> Nuevo producto</a>
 <a class="btn btn-outline-info btnAddCategory">
@@ -36,7 +36,7 @@
      esto solo controla qué se MUESTRA; los permisos reales se validan en el servidor. -->
 <script>
     window.PRODUCT_CONFIG = {
-        isSuperuser: {{ request.user.is_superuser|yesno:"true,false" }},
+        isSuperuser: {{ puede_gestionar_productos|yesno:"true,false" }},
         activeSedeId: {{ sede_activa_id|default_if_none:"null" }}
     };
 </script>

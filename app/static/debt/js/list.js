@@ -73,7 +73,7 @@ function getData(start, end) {
 function getData2(id) {
   tbDebt = $('#data2').DataTable({
     ordering: true,
-    order: [[1, 'asc']],
+    order: [[0, 'desc']],
     searching: false,
     paging: true,
     info: false,
@@ -93,6 +93,7 @@ function getData2(id) {
     },
     dom: '<"myCustomClass"f>rt<"bottom"lp><"clear">',
     columns: [
+      { data: 'id' },
       { data: 'operation' },
       { data: 'datehour' },
       { data: 'quantity' },

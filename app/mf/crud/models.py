@@ -329,6 +329,10 @@ class Sale(models.Model):
         verbose_name = 'Venta'
         verbose_name_plural = 'Ventas'
         ordering = ['id']
+        # Permiso aparte del CRUD estándar: Ventas necesita 'view_sale' para
+        # facturar pero no debe poder generar los reportes/estadísticas de
+        # ventas (ver SalesPdfView).
+        permissions = [('view_sale_reports', 'Puede ver reportes de ventas')]
 
 class DetSale(models.Model):
     sale = models.ForeignKey(Sale, on_delete=models.CASCADE)

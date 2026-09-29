@@ -257,7 +257,7 @@ $(function () {
       $(this),
       function (data) {
         $('#modalProduct').modal('hide');
-        if (data.message) alertSweetSuccess(data.message);
+        alertSweetSuccess(data.message || 'Producto guardado con éxito');
         reloadTable();
       },
       function (data) {

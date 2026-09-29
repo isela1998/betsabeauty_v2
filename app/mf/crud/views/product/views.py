@@ -27,7 +27,7 @@ from mf.crud.sede_utils import allowed_sede_ids, get_active_sede_id, resolve_wri
 from mf.crud.view_utils import (
     ActionError, ConcurrencyConflict, RequirePermissionsMixin, safe_pdf_link_callback,
     clean as _clean, to_int as _to_int, to_decimal as _to_decimal,
-    form_errors as _form_errors, get_rate as _get_rate,
+    form_errors as _form_errors, get_rate as _get_rate, has_permissions,
 )
 
 logger = logging.getLogger(__name__)
@@ -155,7 +155,10 @@ class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermis
     # ------------------------------------------------------------------
     def _search(self, request):
         queryset, _ = _scoped_product_sedes(request)
-        show_cost = request.user.is_superuser
+        # El costo lo ve un superusuario o quien tenga permiso para editar
+        # productos (change_product): así un Gestor, aunque no sea
+        # superusuario, también lo ve, y Ventas (sin ese permiso) no.
+        show_cost = has_permissions(request.user, ['change_product'])
         return [_serialize_row(ps, show_cost) for ps in queryset.order_by('id')]
 
     def _catalog_payload(self, request):
@@ -240,17 +243,20 @@ class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermis
         - Bloqueo optimista (version): si otro usuario guardó primero, se rechaza en vez de sobrescribir.
         - El inventario se ajusta de forma RELATIVA (lo que el usuario cambió respecto a lo que veía),
           así una venta o un incremento que ocurrió mientras editaba no se pierde.
-        - Datos del catálogo y costo: solo superusuario (afectan a otras sedes / son sensibles).
+        - Datos del catálogo y costo: solo quien tiene change_product (afectan a otras sedes / son sensibles).
         """
         p = request.POST
-        is_super = request.user.is_superuser
+        # Antes esto era exclusivo de is_superuser; con Gestor como grupo
+        # aparte, se basa en el permiso real (change_product), que un Gestor
+        # sí tiene y Ventas no.
+        full_access = has_permissions(request.user, ['change_product'])
         ps_id = _to_int(p.get('id'), 'Producto')
         version = _to_int(p.get('version'), 'Versión')
-        product_version = _to_int(p.get('product_version'), 'Versión del catálogo') if is_super else None
+        product_version = _to_int(p.get('product_version'), 'Versión del catálogo') if full_access else None
         price_dl = _to_decimal(p.get('price_dl'), 'Precio de venta ($)')
         new_qty = _to_decimal(p.get('quantity'), 'Cantidad', places=3)
         seen_qty = _to_decimal(p.get('quantity_seen'), 'Cantidad', places=3)
-        cost = _to_decimal(p.get('cost'), 'Costo') if is_super else None
+        cost = _to_decimal(p.get('cost'), 'Costo') if full_access else None
         price_bs, price = _calc_prices(price_dl, _get_rate())
 
         with transaction.atomic():
@@ -258,7 +264,7 @@ class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermis
             if ps.version != version:
                 raise ConcurrencyConflict(CONFLICT_MESSAGE)
 
-            if is_super:
+            if full_access:
                 # Orden de bloqueo fijo (ProductSede -> Product) para evitar interbloqueos.
                 product = Product.objects.select_for_update().get(pk=ps.product_id)
                 if product.version != product_version:
@@ -325,6 +331,8 @@ class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermis
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'Productos'
+        # 'puede_gestionar_productos' ya lo inyecta el context processor
+        # sede_activa (mf/crud/context_processors.py) en todos los templates.
         context['dl'] = get_dollar()
         context['formProduct'] = ProductForm()
         context['formProductSede'] = ProductSedeForm()  # costo, precio y cantidad (por sede)

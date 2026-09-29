@@ -4,8 +4,10 @@
 ## explícitamente por un superusuario). Ver mf/crud/sede_utils.py.
 import json
 import logging
+import os
 from datetime import date
 
+from django.conf import settings
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
@@ -34,7 +36,7 @@ from mf.crud.sede_utils import (
 from mf.crud.view_utils import (
     ActionError, ConcurrencyConflict, RequirePermissionsMixin, safe_pdf_link_callback,
     clean as _clean, to_int as _to_int, to_decimal as _to_decimal,
-    form_errors as _form_errors, get_rate as _get_rate,
+    form_errors as _form_errors, get_rate as _get_rate, has_permissions,
 )
 from decimal import Decimal
 
@@ -180,6 +182,9 @@ class SaleListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermissio
         context = super().get_context_data(**kwargs)
         context['title'] = 'Listado de Ventas'
         context['create_url'] = reverse_lazy('crud:sale_create')
+        # Ventas necesita 'view_sale' para facturar pero no debe ver el botón
+        # de reportes (gateado además en el servidor por SalesPdfView).
+        context['puede_ver_reportes'] = has_permissions(self.request.user, ['view_sale_reports'])
         context['dl'] = get_dollar()
         context['list_url'] = reverse_lazy('crud:sale_list')
         context['month'] = date.today().month
@@ -524,12 +529,16 @@ class SaleInvoicePdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateVi
                 pk=self.kwargs['s'], sede_id__in=allowed_sede_ids(request.user),
             )
             template = get_template('sale/invoice.html')
-            server_url = request.build_absolute_uri('/')
+            # El logo se referencia por ruta relativa (/media/...) y link_callback lo
+            # resuelve en disco; una URL absoluta con el Host de la petición no la
+            # reconoce safe_pdf_link_callback (y con ALLOWED_HOSTS=['*'] sería SSRF).
+            logo_uri = settings.MEDIA_URL + 'img/logo/logo.png'
+            logo_ok = os.path.isfile(os.path.join(settings.MEDIA_ROOT, 'img/logo/logo.png'))
             context = {
                 'sale': sale,
                 'comp': getCompanyData(),
                 'url': getStaticUrl(),
-                'icon': server_url + 'media/img/logo/logo.png',
+                'icon': logo_uri if logo_ok else '',
             }
             html = template.render(context)
             response = HttpResponse(content_type='application/pdf')
@@ -545,7 +554,9 @@ class SaleInvoicePdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateVi
 
 
 class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
-    permission_required = 'view_sale'
+    # Permiso aparte de 'view_sale': Ventas necesita ver/crear facturas pero
+    # no debe poder generar reportes/estadísticas de ventas.
+    permission_required = 'view_sale_reports'
 
     def link_callback(self, uri, rel):
         return safe_pdf_link_callback(uri)
@@ -891,7 +902,11 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
             totalTypeSales = (float(typeSales.get('totalCash', 0)) + float(typeSales.get('totalCredit', 0))
                                + float(typeSales.get('totalPayments', 0)))
 
-            server_url = request.build_absolute_uri('/')
+            # El logo se referencia por ruta relativa (/media/...) y link_callback lo
+            # resuelve en disco; una URL absoluta con el Host de la petición no la
+            # reconoce safe_pdf_link_callback (y con ALLOWED_HOSTS=['*'] sería SSRF).
+            logo_uri = settings.MEDIA_URL + 'img/logo/logo.png'
+            logo_ok = os.path.isfile(os.path.join(settings.MEDIA_ROOT, 'img/logo/logo.png'))
             context = {
                 'day': f'{start} - {end}',
                 'detTypeSales': typeSales,
@@ -913,7 +928,7 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                 'totalPSales': totalPSales,
                 'comp': getCompanyData(),
                 'url': getStaticUrl(),
-                'icon': server_url + 'media/img/logo/logo.png',
+                'icon': logo_uri if logo_ok else '',
             }
             html = template.render(context)
             response = HttpResponse(content_type='application/pdf')

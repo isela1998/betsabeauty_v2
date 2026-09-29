@@ -33,12 +33,20 @@ class RequirePermissionsMixin:
     """
 
     def _require_permissions(self, perms):
-        user = self.request.user
-        if user.is_superuser:
-            return
-        group = user.groups.first()
-        if not group or not ValidatePermissions(perms, group):
+        if not has_permissions(self.request.user, perms):
             raise ActionError('Disculpe, usted no tiene permisos para ejecutar esta acción.')
+
+
+def has_permissions(user, perms):
+    """
+    Versión booleana (no lanza) del mismo chequeo de RequirePermissionsMixin:
+    para decidir qué MOSTRAR (columnas, botones, contexto de template), no
+    solo para bloquear una acción de escritura.
+    """
+    if user.is_superuser:
+        return True
+    group = user.groups.first()
+    return bool(group) and ValidatePermissions(perms, group)
 
 
 def clean(value):

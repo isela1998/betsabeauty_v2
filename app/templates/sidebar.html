@@ -35,7 +35,7 @@
                         </p>
                     </a>
                 </li>
-                {% if request.user.is_superuser %}
+                {% if puede_gestionar_productos %}
                 <li class="nav-item">
                     <a href="{% url 'crud:gain_list' %}" class="nav-link">
                         <i class="nav-icon fas fa-comments-dollar"></i>
@@ -45,7 +45,7 @@
                     </a>
                 </li>
                 {% endif %}
-                {% if request.user.is_superuser %}
+                {% if puede_gestionar_productos %}
                 <li class="nav-item">
                     <a href="{% url 'crud:client' %}" class="nav-link">
                         <i class="nav-icon fas fa-users"></i>
@@ -89,6 +89,7 @@
                         </p>
                     </a>
                 </li>
+                {% if puede_ver_debt %}
                 <li class="nav-item">
                     <a href="{% url 'crud:debt_list' %}" class="nav-link">
                         <i class="nav-icon fas fa-comments-dollar"></i>
@@ -97,6 +98,7 @@
                         </p>
                     </a>
                 </li>
+                {% endif %}
                 <li class="nav-item">
                     <a href="{% url 'crud:budget_list' %}" class="nav-link">
                         <i class="nav-icon fas fa-file-alt"></i>
@@ -106,7 +108,7 @@
                     </a>
                 </li>
                 <hr class="hr_division">
-                {% if request.user.is_superuser %}
+                {% if puede_gestionar_productos %}
                 <li class="nav-header"><b>TABLAS BÁSICAS</b></li>
                 <li class="nav-item">
                     <a href="{% url 'crud:method_list' %}" class="nav-link">
@@ -142,6 +144,8 @@
                 </li>
                 <hr class="hr_division">
             </ul>
+            {% endif %}
+            {% if request.user.is_superuser %}
             <ul class="nav nav-pills nav-sidebar flex-column" data-widget="treeview" role="menu" data-accordion="false">
                 <li class="nav-header"><b></b>TABLAS DE GESTIÓN</b></li>
                 <li class="nav-item">

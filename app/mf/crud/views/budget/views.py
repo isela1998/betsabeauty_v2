@@ -2,8 +2,10 @@
 ## Ventas (_add_budget); aquí falta que el listado, el borrado y el PDF la
 ## respeten. Ver mf/crud/sede_utils.py.
 import logging
+import os
 from datetime import date
 
+from django.conf import settings
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
@@ -107,12 +109,16 @@ class BudgetInvoicePdfView(LoginRequiredMixin, ValidatePermissionMixin, Template
                 pk=self.kwargs['s'], sede_id__in=allowed_sede_ids(request.user),
             )
             template = get_template('budget/budget.html')
-            server_url = request.build_absolute_uri('/')
+            # El logo se referencia por ruta relativa (/media/...) y link_callback lo
+            # resuelve en disco; una URL absoluta con el Host de la petición no la
+            # reconoce safe_pdf_link_callback (y con ALLOWED_HOSTS=['*'] sería SSRF).
+            logo_uri = settings.MEDIA_URL + 'img/logo/logo.png'
+            logo_ok = os.path.isfile(os.path.join(settings.MEDIA_ROOT, 'img/logo/logo.png'))
             context = {
                 'sale': budget,
                 'comp': getCompanyData(),
                 'url': getStaticUrl(),
-                'icon': server_url + 'media/img/logo/logo.png',
+                'icon': logo_uri if logo_ok else '',
             }
             html = template.render(context)
             response = HttpResponse(content_type='application/pdf')

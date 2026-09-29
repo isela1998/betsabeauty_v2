@@ -8,27 +8,23 @@ from mf.crud.models import CompanyInfo, Dolar
 def convertToDecimalFormat(n):
     return n.replace('.', '').replace(',', '.')
 
-def get_dollar(sede_id=None):
-    """
-    Tasa a mostrar en pantalla. Si se pasa sede_id y esa sede tiene su propia
-    tasa (fijada por un Gestor), se muestra esa; si no, la tasa global. Sin
-    sede_id (pantallas de catálogos compartidos, sin contexto de sede) se
-    muestra siempre la global, igual que antes.
-    """
-    if sede_id is not None:
-        override = Dolar.objects.using('default').filter(sede_id=sede_id).first()
-        if override is not None:
-            return {'dolar1': float(override.dolar)}
+def get_dollar():
+    data = []
     try:
         dolar1 = Dolar.objects.using('default').get(pk=1)
         dl1 = float(dolar1.dolar)
-    except Dolar.DoesNotExist:
-        new_dolar1 = Dolar.objects.using('default').create(sede=None, dolar='0.00')
-        dl1 = float(new_dolar1.dolar)
+    except:
+        new_dolar1 = Dolar()
+        new_dolar1.dolar = '0.00'
+        new_dolar1.save()
 
-    return {
+        dolar1 = Dolar.objects.using('default').get(pk=1)
+        dl1 = float(dolar1.dolar)
+    
+    data = {
         'dolar1': dl1,
     }
+    return data
 
 def ValidatePermissions(perms, requestGroup):
     autorized = False

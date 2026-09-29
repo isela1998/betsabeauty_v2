@@ -176,7 +176,7 @@ class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermis
         cost = _to_decimal(p.get('cost'), 'Costo')
         price_dl = _to_decimal(p.get('price_dl'), 'Precio de venta ($)')
         quantity = _to_decimal(p.get('quantity'), 'Cantidad', places=3)
-        price_bs, price = _calc_prices(price_dl, _get_rate(sede_id))
+        price_bs, price = _calc_prices(price_dl, _get_rate())
 
         message = None
         with transaction.atomic():
@@ -251,12 +251,12 @@ class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermis
         new_qty = _to_decimal(p.get('quantity'), 'Cantidad', places=3)
         seen_qty = _to_decimal(p.get('quantity_seen'), 'Cantidad', places=3)
         cost = _to_decimal(p.get('cost'), 'Costo') if is_super else None
+        price_bs, price = _calc_prices(price_dl, _get_rate())
 
         with transaction.atomic():
             ps = self._lock_product_sede(request, ps_id)
             if ps.version != version:
                 raise ConcurrencyConflict(CONFLICT_MESSAGE)
-            price_bs, price = _calc_prices(price_dl, _get_rate(ps.sede_id))
 
             if is_super:
                 # Orden de bloqueo fijo (ProductSede -> Product) para evitar interbloqueos.
@@ -325,7 +325,7 @@ class ProductListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermis
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'Productos'
-        context['dl'] = get_dollar(get_active_sede_id(self.request))
+        context['dl'] = get_dollar()
         context['formProduct'] = ProductForm()
         context['formProductSede'] = ProductSedeForm()  # costo, precio y cantidad (por sede)
         context['formUpProduct'] = ProductUpForm()

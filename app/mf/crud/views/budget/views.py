@@ -86,7 +86,7 @@ class BudgetListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
         context = super().get_context_data(**kwargs)
         context['title'] = 'Listado de presupuestos'
         context['create_url'] = reverse_lazy('crud:sale_create')
-        context['dl'] = get_dollar(get_active_sede_id(self.request))
+        context['dl'] = get_dollar()
         context['list_url'] = reverse_lazy('crud:budget_list')
         context['data'] = getCompanyData()
         context['today'] = date.today()

@@ -180,7 +180,7 @@ class SaleListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermissio
         context = super().get_context_data(**kwargs)
         context['title'] = 'Listado de Ventas'
         context['create_url'] = reverse_lazy('crud:sale_create')
-        context['dl'] = get_dollar(get_active_sede_id(self.request))
+        context['dl'] = get_dollar()
         context['list_url'] = reverse_lazy('crud:sale_list')
         context['month'] = date.today().month
         context['monthName'] = getMonthName(int(date.today().month))
@@ -317,7 +317,7 @@ class SaleCreateView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
             raise ActionError('Método de pago inválido.')
 
         amount = _to_decimal(p.get('amount_bs'), 'Monto', min_value=Decimal('0.01'))
-        rate = _get_rate(sede_id)
+        rate = _get_rate()
         if rate <= 0:
             raise ActionError('La tasa del dólar configurada no es válida.')
 
@@ -350,7 +350,7 @@ class SaleCreateView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
 
         total = _to_decimal(p.get('quantity_dolars'), 'Total')
         discount = _to_decimal(sales_payload.get('discount', '0'), 'Descuento')
-        rate = _get_rate(sede_id)
+        rate = _get_rate()
 
         with transaction.atomic():
             budget = Budget.objects.create(
@@ -403,7 +403,7 @@ class SaleCreateView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
 
         total = _to_decimal(sales_payload.get('total'), 'Total')
         discount = _to_decimal(sales_payload.get('discount', '0'), 'Descuento')
-        rate = _get_rate(sede_id)
+        rate = _get_rate()
 
         with transaction.atomic():
             now_local = timezone.localtime(timezone.now())
@@ -502,7 +502,7 @@ class SaleCreateView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
         context['formCashMovement'] = CashMovementForm()
         context['methods'] = self.get_methods_pay()
         context['action'] = 'add'
-        context['dl1'] = get_dollar(get_active_sede_id(self.request))
+        context['dl1'] = get_dollar()
         context['det'] = []
         context['cli'] = []
         context['data'] = getCompanyData()

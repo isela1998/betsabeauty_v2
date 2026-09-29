@@ -23,8 +23,7 @@ from mf.crud.models import Credit, DetCredit, Method_pay
 from mf.crud.sede_utils import allowed_sede_ids, get_active_sede_id
 from mf.crud.view_utils import (
     ActionError, RequirePermissionsMixin, safe_pdf_link_callback,
-    clean as _clean, to_int as _to_int, to_decimal as _to_decimal,
-    get_rate as _get_rate, get_rates_by_sede,
+    clean as _clean, to_int as _to_int, to_decimal as _to_decimal, get_rate as _get_rate,
 )
 
 logger = logging.getLogger(__name__)
@@ -82,6 +81,7 @@ class CreditListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
         p = request.POST
         show_all_dates = _to_int(p.get('all', '0'), 'Filtro') == 1
         include_paid = _to_int(p.get('include', '0'), 'Filtro') == 1
+        rate = _get_rate()
 
         queryset = self._sede_scoped(request)
         if not show_all_dates:
@@ -94,15 +94,8 @@ class CreditListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
         if not include_paid:
             queryset = queryset.exclude(totalDebt__lte=0)
 
-        credits = list(queryset)
-        # Puede abarcar varias sedes (superusuario en "todas las sedes"): cada
-        # una convierte con SU PROPIA tasa si tiene una fijada, o la global.
-        global_rate = _get_rate()
-        overrides = get_rates_by_sede({c.sede_id for c in credits})
-
         data = []
-        for credit in credits:
-            rate = overrides.get(credit.sede_id, global_rate)
+        for credit in queryset:
             item = credit.toJSON()
             item['dl'] = float(rate)
             item['totalDebtBs'] = float((credit.totalDebt * rate).quantize(Decimal('0.01')))
@@ -134,6 +127,10 @@ class CreditListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
         except Method_pay.DoesNotExist:
             raise ActionError('Método de pago inválido.')
 
+        rate = _get_rate()
+        if rate <= 0:
+            raise ActionError('La tasa del dólar configurada no es válida.')
+
         date_joined_str = _clean(p.get('datejoined'))
         if date_joined_str:
             try:
@@ -147,9 +144,6 @@ class CreditListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
 
         with transaction.atomic():
             credit = self._lock_credit(request, credit_id)
-            rate = _get_rate(credit.sede_id)
-            if rate <= 0:
-                raise ActionError('La tasa del dólar configurada no es válida.')
 
             # El monto se convierte SIEMPRE a $ antes de compararlo con la
             # deuda (que está en $): compararlos sin convertir, como hacía el

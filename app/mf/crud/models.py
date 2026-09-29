@@ -122,28 +122,15 @@ class Sede(models.Model):
 
 # NEW MODELS
 class Dolar(models.Model):
-    # sede=None (fila pk=1) es la tasa GLOBAL: la usan todas las sedes que no
-    # tengan su propia fila aquí, y es la única que un superusuario puede
-    # tocar directamente. Una fila con sede asignada es la tasa PROPIA de esa
-    # sede, que un Gestor puede fijar sin afectar a las demás. Ver
-    # view_utils.get_rate() / functions.get_dollar() para cómo se resuelve.
-    sede = models.ForeignKey(Sede, on_delete=models.CASCADE, null=True, blank=True,
-                              verbose_name='Sede (vacío = tasa global)')
     dolar = models.DecimalField(default=0.00, max_digits=30, decimal_places=2)
 
     def __str__(self):
         return self.dolar
-
+    
     def toJSON(self):
         item = model_to_dict(self)
         item['dolar'] = format(self.dolar, '.2f')
         return item
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=['sede'], condition=models.Q(sede__isnull=False),
-                                     name='unique_dolar_por_sede'),
-        ]
 
 class Category(models.Model):
     name = models.CharField(max_length=150, verbose_name='Categoría', unique=True)

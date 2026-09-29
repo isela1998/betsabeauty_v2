@@ -23,7 +23,7 @@ from mf.crud.models import Sede
 # agrégalo aquí; cualquier valor de 'group' que llegue por POST y no esté
 # en esta lista se rechaza. '1' es el único perfil con privilegios de
 # superusuario.
-GRUPOS_VALIDOS = ['1', '3']
+GRUPOS_VALIDOS = ['1', '2', '3']
 GRUPO_SUPERUSUARIO = '1'
 
 

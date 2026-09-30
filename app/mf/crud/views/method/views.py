@@ -1,3 +1,4 @@
+from django.db import IntegrityError
 from django.http import JsonResponse
 from django.urls import reverse_lazy
 from django.utils.decorators import method_decorator
@@ -40,16 +41,23 @@ class MethodListView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                 method = Method_pay()
                 method.name = request.POST['name']
                 method.type_symbol = request.POST['type_symbol']
+                method.es_cashea = request.POST.get('es_cashea') in ('on', 'true', '1')
                 method.save(using='default')
             elif action == 'edit':
                 method = Method_pay.objects.using(db).get(pk=request.POST['id'])
                 method.name = request.POST['name']
                 method.type_symbol = request.POST['type_symbol']
+                method.es_cashea = request.POST.get('es_cashea') in ('on', 'true', '1')
                 method.save(using='default')
             elif action == 'delete':
                 Method_pay.objects.using('default').get(pk=request.POST['id']).delete()
             else:
                 data['error'] = 'Ha ocurrido un error'
+        except IntegrityError:
+            if request.POST.get('es_cashea') in ('on', 'true', '1'):
+                data['error'] = 'Ya existe otro método marcado como Cashea. Desmárquelo primero antes de marcar uno nuevo.'
+            else:
+                data['error'] = 'Ya existe un método de pago con ese nombre.'
         except Exception as e:
             data['error'] = str(e)
         return JsonResponse(data, safe=False)

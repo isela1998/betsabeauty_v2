@@ -50,4 +50,5 @@ def sede_activa(request):
         # solo evita mostrar un enlace que terminaría en "Acceso Denegado".
         'puede_gestionar_productos': has_permissions(user, ['add_product']),
         'puede_ver_debt': has_permissions(user, ['view_debt']),
+        'puede_ver_cashea': has_permissions(user, ['view_cuentaporcobrarcashea']),
     }

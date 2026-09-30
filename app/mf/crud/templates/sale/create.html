@@ -211,6 +211,11 @@
                                         </div>
                                     </div>
                                 </div>
+                                <div class="form-group" id="boxCashea" style="display: none;">
+                                    <label for="cashea_transaction_id">ID de transacción Cashea</label>
+                                    <input type="text" class="form-control" name="cashea_transaction_id"
+                                        id="cashea_transaction_id" autocomplete="off">
+                                </div>
                                 <div class="form-group">
                                     <label for="id_discount">Descuento en dólares ($):</label>
                                     <input class="form-control text-center inputNumberFormat" name="discount"
@@ -406,5 +411,8 @@
     sales.items.dolar1 = {{ dl1.dolar1 | safe }};
     sales.items.products = {{ det | safe }};
     sales.list();
+    // Con esto el JS sabe qué opción de método de pago es Cashea sin
+    // depender del texto del nombre (puede cambiar).
+    window.CASHEA_METHOD_ID = {{ cashea_method_id|default_if_none:"null" }};
 </script>
 {% endblock %}

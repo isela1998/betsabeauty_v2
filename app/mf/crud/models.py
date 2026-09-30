@@ -265,10 +265,6 @@ class Client(models.Model):
 class Method_pay(models.Model):
     name = models.CharField(max_length=150, verbose_name='Método de Pago', unique=True)
     type_symbol = models.CharField(max_length=3, choices=SYMBOL_CHOICES, default='$', verbose_name="Moneda")
-    # No se identifica por nombre (el texto puede cambiar): esta bandera es la
-    # que usan _add_sale/reportes para saber si un pago es Cashea (compra
-    # ahora, paga después) y por tanto genera una cuenta por cobrar en vez de
-    # contarse como ingreso de caja inmediato.
     es_cashea = models.BooleanField(default=False, verbose_name='Es Cashea')
 
     def __str__(self):

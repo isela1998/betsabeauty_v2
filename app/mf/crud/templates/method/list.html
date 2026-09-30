@@ -49,8 +49,8 @@
                         <input name="id" id="id" type="hidden" value="0">
                         {% for field in form.visible_fields %}
                         <div class="form-group">
-                            <label>{{ field.label }}:</label>
-                            {{ field|add_class:'form-control' |attr:'autocompletar:off' }}
+                            <label for="id_{{ field.name }}">{{ field.label }}:</label>
+                            {{ field|attr:'autocompletar:off' }}
                         </div>
                         {% endfor %}
                     </div>

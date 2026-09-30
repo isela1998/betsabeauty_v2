@@ -411,8 +411,6 @@
     sales.items.dolar1 = {{ dl1.dolar1 | safe }};
     sales.items.products = {{ det | safe }};
     sales.list();
-    // Con esto el JS sabe qué opción de método de pago es Cashea sin
-    // depender del texto del nombre (puede cambiar).
     window.CASHEA_METHOD_ID = {{ cashea_method_id|default_if_none:"null" }};
 </script>
 {% endblock %}

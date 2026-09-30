@@ -24,6 +24,9 @@
         <input type="date" class="form-control" name="input-date-2" id="input-date-2">
     </div>
 </div>
+{% endblock %}
+
+{% block columns %}
 <div class="d-flex flex-wrap justify-content-end mt-2">
     <div class="badge badge-warning mr-2" style="font-size: 0.9rem;">
         Pendiente: $<span id="resumenTotalPendiente">0.00</span> (<span id="resumenCantidadPendiente">0</span>)
@@ -32,9 +35,6 @@
         Conciliado en el período: $<span id="resumenTotalConciliado">0.00</span>
     </div>
 </div>
-{% endblock %}
-
-{% block columns %}
 <tr>
     <th scope="col" style="width: 8%;">Fecha venta</th>
     <th scope="col" style="width: 10%;">Factura</th>

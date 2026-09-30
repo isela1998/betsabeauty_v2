@@ -35,16 +35,8 @@
                             <ion-icon src="{% static 'lib/ionicons/svg/pricetags-outline.svg' %}"></ion-icon>
                         </i>
                     </div>
-                    {% if request.user.is_superuser %}
-                    <!-- NUEVO (multisede): antes este enlace se mostraba a
-                         cualquiera con acceso al dashboard, aunque solo un
-                         superusuario tiene permiso real (change_dolar) para
-                         ejecutar la acción — afecta precios de TODAS las
-                         sedes a la vez. Ocultarlo evita un clic que
-                         siempre termina en "no tiene permisos". -->
                     <a href="#" class="small-box-footer upDolar">Actualizar tasa <i
                             class="fas fa-arrow-circle-right"></i></a>
-                    {% endif %}
                 </div>
             </div>
             <div class="col-lg-3 col-6">
@@ -127,7 +119,6 @@
     </div>
 </div>
 <!-- Modal UpDolar -->
-{% if request.user.is_superuser %}
 <div class="modal fade show modalDolar" id="modal-sm" tabindex="-1" aria-modal="true">
     <div class="modal-dialog modal-sm">
         <div class="modal-content">
@@ -161,7 +152,6 @@
         </div>
     </div>
 </div>
-{% endif %}
 <script type="application/javascript">
     var graphcolumn = Highcharts.chart('container', {
         chart: {

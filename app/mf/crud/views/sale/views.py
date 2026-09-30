@@ -11,7 +11,7 @@ from django.conf import settings
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.template.loader import get_template
 from django.urls import reverse_lazy
@@ -27,7 +27,7 @@ from mf.crud.functions import (
 )
 from mf.crud.mixins import ValidatePermissionMixin
 from mf.crud.models import (
-    Budget, CashMovement, Client, Credit, DetBudget, DetCredit, DetSale,
+    Budget, CashMovement, Client, ConciliacionCashea, Credit, CuentaPorCobrarCashea, DetBudget, DetCredit, DetSale,
     Method_pay, ProductSede, Sale,
 )
 from mf.crud.sede_utils import (
@@ -150,6 +150,11 @@ class SaleListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermissio
                 raise ActionError('La venta no existe o usted no tiene acceso a su sede.')
             if sale.status == 2:
                 raise ActionError('Ya esta venta fue anulada anteriormente.')
+            if CuentaPorCobrarCashea.objects.filter(venta=sale).exists():
+                raise ActionError(
+                    'Esta venta tiene un pago Cashea asociado y no se puede anular directamente. '
+                    'Contacte a un administrador si de verdad necesita revertirla.'
+                )
 
             if sale.type_sale == 'Crédito':
                 det_credits = DetCredit.objects.filter(sale=sale).order_by('credit_id')
@@ -384,6 +389,43 @@ class SaleCreateView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
                 )
         return {'id': budget.id}
 
+    def _cashea_payment(self, p, methods, receiveds, rate):
+        """
+        Detecta si alguno de los 3 pagos de la venta es Cashea (compra ahora,
+        paga después): si es así, exige y valida el ID de transacción y
+        devuelve (id_transaccion, monto_financiado_usd). Si ninguno lo es,
+        devuelve (None, None) — no se crea ninguna cuenta por cobrar.
+
+        monto_financiado siempre queda en $ (si el método usado cobra en Bs,
+        se convierte con la tasa de la venta) para que sume directo contra
+        'Ventas a crédito' en el reporte, sin lógica de moneda aparte.
+        """
+        cashea_method = Method_pay.objects.filter(es_cashea=True).first()
+        if cashea_method is None:
+            return None, None
+
+        cashea_slots = [
+            (method_id, amount) for method_id, amount in zip(methods, receiveds)
+            if method_id == cashea_method.id
+        ]
+        if not cashea_slots:
+            return None, None
+        if len(cashea_slots) > 1:
+            raise ActionError('Solo puede haber un pago con Cashea por venta.')
+
+        _, amount = cashea_slots[0]
+        if amount <= 0:
+            raise ActionError('El monto financiado por Cashea debe ser mayor que 0.')
+
+        transaction_id = _clean(p.get('cashea_transaction_id'))
+        if not transaction_id:
+            raise ActionError('Debe ingresar el ID de transacción de Cashea.')
+        if CuentaPorCobrarCashea.objects.filter(id_transaccion_cashea=transaction_id).exists():
+            raise ActionError('Ese ID de transacción de Cashea ya fue registrado en otra venta.')
+
+        monto_financiado = amount if cashea_method.type_symbol == '$' else (amount / rate).quantize(Decimal('0.01'))
+        return transaction_id, monto_financiado
+
     def _add_sale(self, request):
         p = request.POST
         sede_id = resolve_write_sede_id(request, p.get('sede'))
@@ -442,7 +484,22 @@ class SaleCreateView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
                 sale.method_pay2_id = _to_int(p.get('method_pay2'), 'Método de pago')
                 sale.received2 = _to_decimal(p.get('received2', '0'), 'Recibido')
 
+            cashea_transaction_id, cashea_monto = (None, None)
+            if not is_credit:
+                cashea_transaction_id, cashea_monto = self._cashea_payment(
+                    p,
+                    (sale.method_pay_id, sale.method_pay1_id, sale.method_pay2_id),
+                    (sale.received, sale.received1, sale.received2),
+                    rate,
+                )
+
             sale.save()
+
+            if cashea_transaction_id is not None:
+                CuentaPorCobrarCashea.objects.create(
+                    venta=sale, id_transaccion_cashea=cashea_transaction_id,
+                    monto_financiado=cashea_monto, fecha_venta=sale.datejoined,
+                )
 
             if is_credit:
                 today = date.today()
@@ -506,6 +563,8 @@ class SaleCreateView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
         context['formProductSede'] = ProductSedeForm()
         context['formCashMovement'] = CashMovementForm()
         context['methods'] = self.get_methods_pay()
+        cashea_method = Method_pay.objects.filter(es_cashea=True).first()
+        context['cashea_method_id'] = cashea_method.id if cashea_method else None
         context['action'] = 'add'
         context['dl1'] = get_dollar()
         context['det'] = []
@@ -562,12 +621,21 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
         return safe_pdf_link_callback(uri)
 
     def _scope(self, request):
-        """(filtro para Sale/CashMovement, filtro para DetCredit, filtro para DetSale)."""
+        """(filtro para Sale/CashMovement, filtro para DetCredit, filtro para DetSale, filtro para ConciliacionCashea).
+
+        El de ConciliacionCashea es aproximado (no hay un FK directo a Sede en
+        ese modelo: un lote de Cashea puede en teoría incluir cuentas de más
+        de una sede) — se cuenta en el reporte de una sede si ALGUNA de sus
+        cuentas es de esa sede, igual de aproximado que credit_scope con los
+        abonos de crédito.
+        """
         sede_id = get_active_sede_id(request)
         if sede_id is not None:
-            return Q(sede_id=sede_id), Q(credit__sede_id=sede_id), Q(sale__sede_id=sede_id)
+            return (Q(sede_id=sede_id), Q(credit__sede_id=sede_id), Q(sale__sede_id=sede_id),
+                    Q(cuentas__venta__sede_id=sede_id))
         allowed = allowed_sede_ids(request.user)
-        return Q(sede_id__in=allowed), Q(credit__sede_id__in=allowed), Q(sale__sede_id__in=allowed)
+        return (Q(sede_id__in=allowed), Q(credit__sede_id__in=allowed), Q(sale__sede_id__in=allowed),
+                Q(cuentas__venta__sede_id__in=allowed))
 
     def getByPayMethod(self, start, end, sale_scope, credit_scope):
         """
@@ -668,12 +736,20 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
 
         return data, round(grand_total_usd, 2)
 
-    def getByTypeSales(self, start, end, sale_scope, credit_scope):
+    def getByTypeSales(self, start, end, sale_scope, credit_scope, cashea_scope):
         """Igual razonamiento que getByPayMethod: cada venta en Bs se convierte
-        a $ con SU PROPIA tasa (Sale.rate), no con la tasa de hoy."""
+        a $ con SU PROPIA tasa (Sale.rate), no con la tasa de hoy.
+
+        La porción de una venta al contado pagada con Cashea NO se cuenta en
+        'Contado' (acumulado_usd): es una cuenta por cobrar, igual que una
+        venta a crédito, así que se reporta aparte (totalCasheaFinanced).
+        Cuando Cashea liquida un lote (ConciliacionCashea), ese ingreso SÍ es
+        caja real, así que se suma a totalPayments igual que un abono de
+        crédito (misma fila 'Abonos de créditos' del reporte).
+        """
         data = {}
         cash = credit = payments = 0
-        acumulado_usd = totalCredit = totalPayments = 0.0
+        acumulado_usd = totalCredit = totalPayments = totalCashea = 0.0
 
         try:
             allPayments = (DetCredit.objects
@@ -690,7 +766,7 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                         (a.received1, a.method_pay1),
                         (a.received2, a.method_pay2),
                     ):
-                        if not method or received <= 0:
+                        if not method or received <= 0 or method.es_cashea:
                             continue
                         amount = float(received)
                         if str(method.type_symbol).strip() == 'Bs':
@@ -703,14 +779,28 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                     credit += 1
                     totalCredit += float(a.total)
 
+            totalCashea = float(
+                CuentaPorCobrarCashea.objects.filter(venta__in=allSales)
+                .exclude(estatus='anulado')
+                .aggregate(total=Sum('monto_financiado'))['total'] or 0
+            )
+
             for a in allPayments:
                 payments += 1
                 totalPayments += float(a.quantity)
+
+            conciliaciones = ConciliacionCashea.objects.filter(
+                cashea_scope, fecha_deposito__gte=start, fecha_deposito__lte=end, estatus='procesada',
+            ).distinct()
+            for c in conciliaciones:
+                payments += 1
+                totalPayments += float(c.monto_recibido_usd)
 
             data = {
                 'cash': cash, 'credit': credit, 'payments': payments,
                 'totalCash': round(acumulado_usd, 2),
                 'totalCredit': round(totalCredit, 2),
+                'totalCashea': round(totalCashea, 2),
                 'totalPayments': round(totalPayments, 2),
             }
         except Exception:
@@ -733,7 +823,10 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
             logger.exception('Error generando discount sales report')
         return data
 
-    def getPayments(self, start, end, credit_scope):
+    def getPayments(self, start, end, credit_scope, cashea_scope):
+        """Abonos de crédito + liquidaciones de Cashea recibidas en el rango:
+        para el negocio ambas son lo mismo (dinero que efectivamente entró
+        por una deuda pendiente), así que aparecen juntas en este detalle."""
         data = []
         try:
             allPayment = (DetCredit.objects
@@ -753,6 +846,21 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                     'date': p.last_credit_date.strftime('%d/%m/%Y'),
                     'client': client,
                     'method': p.method_pay.name,
+                    'quantity': quantity,
+                    'quantityBs': quantityBs,
+                })
+
+            conciliaciones = (ConciliacionCashea.objects
+                              .filter(cashea_scope, fecha_deposito__gte=start, fecha_deposito__lte=end,
+                                      estatus='procesada')
+                              .select_related('metodo_pago').distinct())
+            for c in conciliaciones:
+                quantity = float(c.monto_recibido_usd) if c.metodo_pago.type_symbol == '$' else 0
+                quantityBs = float(c.monto_recibido_bs) if c.metodo_pago.type_symbol == 'Bs' else 0
+                data.append({
+                    'date': c.fecha_deposito.strftime('%d/%m/%Y'),
+                    'client': f'Cashea (conciliación #{c.id})',
+                    'method': c.metodo_pago.name,
                     'quantity': quantity,
                     'quantityBs': quantityBs,
                 })
@@ -865,7 +973,7 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
 
             start = self.kwargs['start']
             end = self.kwargs['end']
-            sale_scope, credit_scope, detsale_scope = self._scope(request)
+            sale_scope, credit_scope, detsale_scope, cashea_scope = self._scope(request)
 
             # Los totales en $ de un rango de varios días NO usan "la tasa de
             # hoy": cada venta/movimiento ya tiene congelada la tasa del día
@@ -876,9 +984,9 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
             if self.kwargs['type'] == 1:
                 template = get_template('sale/reportSales.html')
                 payMethod, grand_total = self.getByPayMethod(start, end, sale_scope, credit_scope)
-                typeSales = self.getByTypeSales(start, end, sale_scope, credit_scope)
+                typeSales = self.getByTypeSales(start, end, sale_scope, credit_scope, cashea_scope)
                 discountSales = self.getDiscountSales(start, end, sale_scope)
-                payments = self.getPayments(start, end, credit_scope)
+                payments = self.getPayments(start, end, credit_scope, cashea_scope)
                 movements = self.getCashMovements(start, end, sale_scope)
             elif self.kwargs['type'] == 2:
                 template = get_template('sale/reportProducts.html')
@@ -900,7 +1008,7 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
 
             totalIncome = float(typeSales.get('totalCash', 0)) + float(typeSales.get('totalPayments', 0))
             totalTypeSales = (float(typeSales.get('totalCash', 0)) + float(typeSales.get('totalCredit', 0))
-                               + float(typeSales.get('totalPayments', 0)))
+                               + float(typeSales.get('totalCashea', 0)) + float(typeSales.get('totalPayments', 0)))
 
             # El logo se referencia por ruta relativa (/media/...) y link_callback lo
             # resuelve en disco; una URL absoluta con el Host de la petición no la

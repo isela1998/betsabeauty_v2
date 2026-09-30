@@ -316,6 +316,7 @@ $(function () {
       } else document.getElementById('id_received').disabled = false;
 
       getDifference();
+      updateCasheaField();
     });
 
     $('select[name="method_pay1"]').on('change', function () {
@@ -333,6 +334,7 @@ $(function () {
 
 
       getDifference();
+      updateCasheaField();
     });
 
     $('select[name="method_pay2"]').on('change', function () {
@@ -350,6 +352,7 @@ $(function () {
 
 
       getDifference();
+      updateCasheaField();
     });
 
     $('input[name="received"]').on('change keyup', function () {
@@ -574,6 +577,13 @@ $(function () {
       return false;
     }
 
+    if (check1 == true && document.getElementById('boxCashea').style.display != 'none') {
+      if (!$('#cashea_transaction_id').val().trim()) {
+        alertSweetErrorProducts('Debe ingresar el ID de transacción de Cashea');
+        return false;
+      }
+    }
+
     if (check1 == true) {
       let difCalculada = parseFloat($('input[name="totalDlR"]').val() || 0);
 
@@ -691,6 +701,21 @@ function optionsTypeSale() {
   }
 }
 
+// Muestra/exige el ID de transacción Cashea si alguno de los 3 métodos
+// seleccionados es Cashea (por id, nunca por el texto del nombre).
+function updateCasheaField() {
+  let casheaId = window.CASHEA_METHOD_ID;
+  let box = document.getElementById('boxCashea');
+  let input = document.getElementById('cashea_transaction_id');
+  let esCashea = casheaId != null && (
+    $('select[name="method_pay"]').val() == casheaId ||
+    $('select[name="method_pay1"]').val() == casheaId ||
+    $('select[name="method_pay2"]').val() == casheaId
+  );
+  box.style.display = esCashea ? 'block' : 'none';
+  if (!esCashea) input.value = '';
+}
+
 function cash_payment() {
   document.querySelectorAll('#box1,#box2,#box4').forEach(function (box) {
     box.style.display = 'block';
@@ -698,6 +723,7 @@ function cash_payment() {
 
   sales.calculate_invoice();
   getDifference();
+  updateCasheaField();
 }
 
 function credit_payment() {
@@ -722,7 +748,8 @@ function credit_payment() {
   });
 
   sales.calculate_invoice();
-  getDifference(); 
+  getDifference();
+  updateCasheaField();
 }
 
 function selectThis(input) {

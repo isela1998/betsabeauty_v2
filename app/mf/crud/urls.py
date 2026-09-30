@@ -14,6 +14,7 @@ from mf.crud.views.credit.views import *
 from mf.crud.views.debt.views import *
 from mf.crud.views.budget.views import *
 from mf.crud.views.cashMovement.views import *
+from mf.crud.views.cashea.views import *
 from mf.crud.views_sede_switch import switch_active_sede
 
 app_name = 'crud'
@@ -58,4 +59,6 @@ urlpatterns = [
     path('presupuesto/pdf/<int:s>/', BudgetInvoicePdfView.as_view(), name='budget_invoice_pdf'),
     # Credit
     path('movimientos/caja/', CashMovementView.as_view(), name='cashMovement'),
+    # Cashea
+    path('ventas/cashea/', CasheaListView.as_view(), name='cashea_list'),
 ]

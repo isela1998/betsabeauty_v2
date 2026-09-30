@@ -121,10 +121,12 @@ function openConciliarModal() {
   $('input[name="confirm_exceso"]').val('0');
   $('#groupTasa').hide();
 
+  // A propósito NO se filtra por sede: Cashea es una sola cuenta compartida,
+  // un lote conciliado puede incluir montos de varias sedes a la vez.
   $.ajax({
     url: window.location.pathname,
     type: 'POST',
-    data: { action: 'searchdata', estatus: 'pendiente' },
+    data: { action: 'pendientesconciliar' },
     dataType: 'json',
   }).done(function (data) {
     if (data && data.error) {
@@ -137,6 +139,7 @@ function openConciliarModal() {
       tbody.append(
         '<tr>' +
           '<td><input type="checkbox" class="chk-cuenta" checked data-id="' + row.id + '" data-monto="' + row.monto_financiado + '"></td>' +
+          '<td>' + escapeHtml(row.venta.sede.name) + '</td>' +
           '<td>' + escapeHtml(row.fecha_venta) + '</td>' +
           '<td>' + escapeHtml(row.venta.invoice_number) + '</td>' +
           '<td>' + escapeHtml(row.venta.client.names) + '</td>' +
@@ -263,7 +266,8 @@ $(function () {
         tbody.empty();
         (cuentas || []).forEach(function (c) {
           tbody.append(
-            '<tr><td>' + escapeHtml(c.venta.invoice_number) + '</td><td>' + escapeHtml(c.venta.client.names) +
+            '<tr><td>' + escapeHtml(c.venta.sede.name) + '</td><td>' + escapeHtml(c.venta.invoice_number) +
+            '</td><td>' + escapeHtml(c.venta.client.names) +
             '</td><td>' + escapeHtml(c.id_transaccion_cashea) + '</td><td>' + c.monto_financiado + '</td></tr>'
           );
         });

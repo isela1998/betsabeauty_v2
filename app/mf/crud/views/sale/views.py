@@ -27,7 +27,7 @@ from mf.crud.functions import (
 )
 from mf.crud.mixins import ValidatePermissionMixin
 from mf.crud.models import (
-    Budget, CashMovement, Client, ConciliacionCashea, Credit, CuentaPorCobrarCashea, DetBudget, DetCredit, DetSale,
+    Budget, CashMovement, Client, Credit, CuentaPorCobrarCashea, DetBudget, DetCredit, DetSale,
     Method_pay, ProductSede, Sale,
 )
 from mf.crud.sede_utils import (
@@ -621,21 +621,22 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
         return safe_pdf_link_callback(uri)
 
     def _scope(self, request):
-        """(filtro para Sale/CashMovement, filtro para DetCredit, filtro para DetSale, filtro para ConciliacionCashea).
+        """(filtro para Sale/CashMovement, filtro para DetCredit, filtro para DetSale, filtro para CuentaPorCobrarCashea).
 
-        El de ConciliacionCashea es aproximado (no hay un FK directo a Sede en
-        ese modelo: un lote de Cashea puede en teoría incluir cuentas de más
-        de una sede) — se cuenta en el reporte de una sede si ALGUNA de sus
-        cuentas es de esa sede, igual de aproximado que credit_scope con los
-        abonos de crédito.
+        Cashea es UNA sola cuenta compartida por todas las sedes: un mismo
+        lote conciliado puede incluir montos de varias sedes a la vez. Por
+        eso la atribución NO es por lote (ConciliacionCashea no tiene sede):
+        es por CUENTA individual (CuentaPorCobrarCashea.venta.sede, que sí es
+        exacta), así el reporte de una sede solo ve lo que realmente es suyo,
+        no el lote completo.
         """
         sede_id = get_active_sede_id(request)
         if sede_id is not None:
             return (Q(sede_id=sede_id), Q(credit__sede_id=sede_id), Q(sale__sede_id=sede_id),
-                    Q(cuentas__venta__sede_id=sede_id))
+                    Q(venta__sede_id=sede_id))
         allowed = allowed_sede_ids(request.user)
         return (Q(sede_id__in=allowed), Q(credit__sede_id__in=allowed), Q(sale__sede_id__in=allowed),
-                Q(cuentas__venta__sede_id__in=allowed))
+                Q(venta__sede_id__in=allowed))
 
     def getByPayMethod(self, start, end, sale_scope, credit_scope):
         """
@@ -789,12 +790,17 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                 payments += 1
                 totalPayments += float(a.quantity)
 
-            conciliaciones = ConciliacionCashea.objects.filter(
-                cashea_scope, fecha_deposito__gte=start, fecha_deposito__lte=end, estatus='procesada',
-            ).distinct()
-            for c in conciliaciones:
-                payments += 1
-                totalPayments += float(c.monto_recibido_usd)
+            # Se atribuye por CUENTA (su propia sede), no por lote completo:
+            # un lote de Cashea puede mezclar cuentas de varias sedes, y
+            # ConciliacionCashea no tiene sede propia para filtrar por ella.
+            cuentas_conciliadas = CuentaPorCobrarCashea.objects.filter(
+                cashea_scope, estatus='conciliado',
+                conciliacion__fecha_deposito__gte=start, conciliacion__fecha_deposito__lte=end,
+            )
+            payments += cuentas_conciliadas.count()
+            totalPayments += float(
+                cuentas_conciliadas.aggregate(total=Sum('monto_financiado'))['total'] or 0
+            )
 
             data = {
                 'cash': cash, 'credit': credit, 'payments': payments,
@@ -850,19 +856,21 @@ class SalesPdfView(LoginRequiredMixin, ValidatePermissionMixin, TemplateView):
                     'quantityBs': quantityBs,
                 })
 
-            conciliaciones = (ConciliacionCashea.objects
-                              .filter(cashea_scope, fecha_deposito__gte=start, fecha_deposito__lte=end,
-                                      estatus='procesada')
-                              .select_related('metodo_pago').distinct())
-            for c in conciliaciones:
-                quantity = float(c.monto_recibido_usd) if c.metodo_pago.type_symbol == '$' else 0
-                quantityBs = float(c.monto_recibido_bs) if c.metodo_pago.type_symbol == 'Bs' else 0
+            # Una fila por CUENTA (su propio monto_financiado, en $), no por
+            # lote: un lote puede mezclar sedes y ConciliacionCashea no tiene
+            # sede propia para filtrar por ella.
+            cuentas_conciliadas = (CuentaPorCobrarCashea.objects
+                                   .filter(cashea_scope, estatus='conciliado',
+                                           conciliacion__fecha_deposito__gte=start,
+                                           conciliacion__fecha_deposito__lte=end)
+                                   .select_related('venta', 'conciliacion__metodo_pago'))
+            for c in cuentas_conciliadas:
                 data.append({
-                    'date': c.fecha_deposito.strftime('%d/%m/%Y'),
-                    'client': f'Cashea (conciliación #{c.id})',
-                    'method': c.metodo_pago.name,
-                    'quantity': quantity,
-                    'quantityBs': quantityBs,
+                    'date': c.conciliacion.fecha_deposito.strftime('%d/%m/%Y'),
+                    'client': f'Cashea - Factura #{c.venta.invoice_number}',
+                    'method': c.conciliacion.metodo_pago.name,
+                    'quantity': float(c.monto_financiado),
+                    'quantityBs': 0,
                 })
         except Exception:
             logger.exception('Error generando payments report')

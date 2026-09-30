@@ -39,6 +39,11 @@ class CasheaListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
         'resumen': ('_resumen', None),
         'searchconciliaciones': ('_search_conciliaciones', None),
         'detalleconciliacion': ('_detalle_conciliacion', None),
+        # Cashea es UNA sola cuenta compartida por todas las sedes: conciliar
+        # siempre opera sobre TODAS las sedes permitidas, sin importar cuál
+        # esté seleccionada en el header (a diferencia de 'searchdata', que sí
+        # respeta esa sede).
+        'pendientesconciliar': ('_pendientes_conciliar', ['add_conciliacioncashea']),
         'conciliar': ('_conciliar', ['add_conciliacioncashea']),
         'anular': ('_anular_conciliacion', ['anular_conciliacion_cashea']),
     }
@@ -123,24 +128,36 @@ class CasheaListView(LoginRequiredMixin, ValidatePermissionMixin, RequirePermiss
         return [c.toJSON() for c in queryset.distinct().order_by('-id')]
 
     def _detalle_conciliacion(self, request):
+        # Igual que al conciliar: se ve el lote COMPLETO (todas las sedes
+        # permitidas), no solo la sede activa, porque un lote puede mezclarlas.
         conciliacion_id = _to_int(request.POST.get('id'), 'Conciliación')
-        cuentas = self._sede_scoped(request).filter(conciliacion_id=conciliacion_id)
+        cuentas = (CuentaPorCobrarCashea.objects
+                   .select_related('venta__client', 'venta__sede')
+                   .filter(conciliacion_id=conciliacion_id, venta__sede_id__in=allowed_sede_ids(request.user)))
         if not cuentas.exists():
             raise ActionError(NOT_FOUND_MESSAGE)
         return [c.toJSON() for c in cuentas]
 
+    def _pendientes_conciliar(self, request):
+        """Todas las pendientes de TODAS las sedes permitidas, ignorando la
+        sede activa: Cashea es una sola cuenta compartida, así que un lote
+        liberado puede (y suele) incluir montos de más de una sede a la vez."""
+        queryset = (CuentaPorCobrarCashea.objects
+                    .select_related('venta__client', 'venta__sede')
+                    .filter(estatus='pendiente', venta__sede_id__in=allowed_sede_ids(request.user)))
+        return [c.toJSON() for c in queryset.order_by('-id')]
+
     def _lock_pendientes(self, request, ids):
         """
-        Bloquea las filas SIN 'select_related' hacia 'conciliacion': un JOIN
-        hacia el lado nullable de una FK (que select_related produce como
-        LEFT JOIN) no se puede combinar con SELECT FOR UPDATE en PostgreSQL.
+        Bloquea TODAS las sedes permitidas (nunca solo la sede activa: ver
+        _pendientes_conciliar) y SIN 'select_related' hacia 'conciliacion' —
+        un JOIN hacia el lado nullable de una FK (que select_related produce
+        como LEFT JOIN) no se puede combinar con SELECT FOR UPDATE en
+        PostgreSQL.
         """
-        sede_id = get_active_sede_id(request)
-        queryset = CuentaPorCobrarCashea.objects.select_for_update().filter(pk__in=ids, estatus='pendiente')
-        if sede_id is not None:
-            queryset = queryset.filter(venta__sede_id=sede_id)
-        else:
-            queryset = queryset.filter(venta__sede_id__in=allowed_sede_ids(request.user))
+        queryset = (CuentaPorCobrarCashea.objects
+                    .select_for_update()
+                    .filter(pk__in=ids, estatus='pendiente', venta__sede_id__in=allowed_sede_ids(request.user)))
         cuentas = list(queryset)
         if len(cuentas) != len(set(ids)):
             raise ActionError(

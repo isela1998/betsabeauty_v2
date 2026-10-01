@@ -278,7 +278,7 @@ span.pdtSale:hover {
 
 .login-page,
 .register-page {
-    background-image: url('../../static/img/back4.png') !important;
+    background-image: url('../img/back4.png');
     background-size: cover;
     background-repeat: no-repeat;
     background-position-y: bottom;

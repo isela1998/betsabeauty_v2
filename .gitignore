@@ -1,6 +1,6 @@
 env
-app/manage.py
-app/config
+# app/manage.py
+# app/config
 
 __pycache__/
 *.pyc

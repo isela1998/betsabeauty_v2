@@ -43,14 +43,13 @@ $(function () {
       submit_with_ajax(window.location.pathname, parameters, function () {
         $('#modalCompany').modal('hide');
         alertSweetSuccess('Se actualizaron los datos de la empresa');
-        setTimeout(window.location.reload(), 5000);
+        setTimeout(() => window.location.reload(), 2000);
       });
     }
   });
 });
 
 function disabledInput() {
-  document.getElementById('logo').removeAttribute('disabled');
   document.getElementById('id_name').removeAttribute('disabled');
   document.getElementById('id_comercialName').removeAttribute('disabled');
   document.getElementById('id_nit').removeAttribute('disabled');
@@ -59,5 +58,4 @@ function disabledInput() {
   document.getElementById('id_phone').removeAttribute('disabled');
   document.getElementById('id_email').removeAttribute('disabled');
   document.getElementById('id_services').removeAttribute('disabled');
-  document.getElementById('id_logo').removeAttribute('disabled');
 }
